@@ -12,6 +12,7 @@ import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
+import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.LaptopZoneView
 import java.io.File
 
@@ -21,6 +22,7 @@ class BottomPresentation(
     private val launcherState: LauncherState,
     private val onLaunchGame: (GameEntry) -> Unit = {},
     private val onSelectConsole: (String) -> Unit = {},
+    private val onLaptopAction: (LaptopAction) -> Unit = {},
 ) : Presentation(outerContext, display) {
 
     var shelfView: BottomShelfView? = null
@@ -43,7 +45,7 @@ class BottomPresentation(
             setActiveConsoleId(launcherState.uiState.value.activeConsoleId)
             visibility = View.GONE
         }
-        val laptop = LaptopZoneView(context).apply {
+        val laptop = LaptopZoneView(context, onLaptopAction).apply {
             visibility = View.GONE
         }
 

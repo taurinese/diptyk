@@ -12,6 +12,9 @@ import java.io.File
 
 object EmulatorLauncher {
 
+    const val PKG_MOONLIGHT = "com.limelight"
+    const val PKG_OBTAINIUM = "dev.imranr.obtainium"
+
     private const val RETROARCH_PKG = "com.retroarch.aarch64"
     private const val RETROARCH_CFG = "/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
     private const val RETROARCH_CORES_DIR = "/data/user/0/com.retroarch.aarch64/cores"
@@ -81,6 +84,19 @@ object EmulatorLauncher {
         return runCatching {
             intent.component = ComponentName(resolved.activityInfo.packageName, resolved.activityInfo.name)
             context.startActivity(intent)
+        }
+    }
+
+    /**
+     * Launches a standalone Android app (e.g. Moonlight, Obtainium) via PackageManager
+     * without hardcoding activity class names.
+     */
+    fun launchApp(context: Context, packageName: String): Result<Unit> {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return Result.failure(IllegalStateException("Application non installée : $packageName"))
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(launchIntent)
         }
     }
 
