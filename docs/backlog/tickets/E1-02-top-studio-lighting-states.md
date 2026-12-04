@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P0
 size: S
 type: feature
-status: Todo
+status: Done
 depends_on: [E1-01]
 implements: [FR-002]
-issue: null
+issue: 2
 ---
 
 # E1-02 — Top-screen Cycles studio with 3 lighting focus states

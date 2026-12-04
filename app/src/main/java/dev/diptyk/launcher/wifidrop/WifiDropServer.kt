@@ -1,0 +1,425 @@
+package dev.diptyk.launcher.wifidrop
+
+import android.content.Context
+import android.net.ConnectivityManager
+import dev.diptyk.launcher.library.SystemId
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+sealed class TransferEvent {
+    data class ServerStarted(val port: Int) : TransferEvent()
+    data class FileReceived(val file: File, val systemId: SystemId?, val bytes: Long) : TransferEvent()
+    data class UploadRejected(val filename: String, val reason: String) : TransferEvent()
+    data object ServerStopped : TransferEvent()
+}
+
+object LanAddressResolver {
+    fun findLocalIpv4(context: Context): String? {
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val linkProps = cm?.getLinkProperties(cm.activeNetwork)
+            val addr = linkProps?.linkAddresses
+                ?.map { it.address }
+                ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+            if (addr != null) return addr.hostAddress
+        }
+        return runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                ?.hostAddress
+        }.getOrNull()
+    }
+}
+
+/**
+ * On-demand embedded streaming HTTP/1.1 server for local Wi-Fi ROM uploads.
+ * Streams multipart payloads directly to disk in 64 KB chunks without buffering files in RAM.
+ */
+class WifiDropServer(
+    private val port: Int = DEFAULT_PORT,
+    private val storageRoot: File = File("/sdcard"),
+    private val onFileReceived: (File, SystemId?) -> Unit = { _, _ -> },
+) {
+    private val running = AtomicBoolean(false)
+    private var serverSocket: ServerSocket? = null
+    private var acceptThread: Thread? = null
+    private var workerPool: ExecutorService? = null
+
+    private val _events = MutableSharedFlow<TransferEvent>(extraBufferCapacity = 32)
+    val events: SharedFlow<TransferEvent> = _events.asSharedFlow()
+
+    val isRunning: Boolean
+        get() = running.get()
+
+    val boundPort: Int
+        get() = serverSocket?.localPort ?: -1
+
+    @Synchronized
+    fun start() {
+        if (running.get()) return
+        val socket = ServerSocket(port)
+        serverSocket = socket
+        workerPool = Executors.newCachedThreadPool()
+        running.set(true)
+        _events.tryEmit(TransferEvent.ServerStarted(socket.localPort))
+
+        acceptThread = Thread({
+            while (running.get() && !socket.isClosed) {
+                val client = runCatching { socket.accept() }.getOrNull() ?: break
+                workerPool?.execute { handleClient(client) }
+            }
+        }, "diptyk-wifidrop-accept").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        workerPool?.shutdownNow()
+        workerPool = null
+        acceptThread?.interrupt()
+        acceptThread = null
+        _events.tryEmit(TransferEvent.ServerStopped)
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { client ->
+            client.soTimeout = 30_000
+            val input = BufferedInputStream(client.getInputStream(), BUFFER_SIZE)
+            val output = client.getOutputStream()
+
+            val requestLine = readAsciiLine(input) ?: return
+            val parts = requestLine.split(' ')
+            if (parts.size < 2) {
+                writeResponse(output, 400, "Bad Request", "text/plain", "Bad Request")
+                return
+            }
+            val method = parts[0].uppercase()
+            val fullTarget = parts[1]
+            val path = fullTarget.substringBefore('?')
+            val query = parseQuery(fullTarget.substringAfter('?', ""))
+
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val line = readAsciiLine(input) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    val key = line.substring(0, colon).trim().lowercase()
+                    val value = line.substring(colon + 1).trim()
+                    headers[key] = value
+                }
+            }
+
+            when {
+                method == "GET" && path == "/" -> {
+                    writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_HTML)
+                }
+                method == "POST" && path == "/upload" -> {
+                    handleMultipartUpload(input, output, headers, query["target"])
+                }
+                else -> {
+                    writeResponse(output, 404, "Not Found", "text/plain", "Not Found")
+                }
+            }
+        }
+    }
+
+    private fun handleMultipartUpload(
+        input: BufferedInputStream,
+        output: OutputStream,
+        headers: Map<String, String>,
+        queryTarget: String?,
+    ) {
+        val contentType = headers["content-type"].orEmpty()
+        val boundary = extractBoundary(contentType)
+        if (boundary == null) {
+            writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Missing multipart boundary"}""")
+            return
+        }
+
+        val startDelimiter = "--$boundary"
+        val firstLine = readAsciiLine(input)
+        if (firstLine == null || !firstLine.startsWith(startDelimiter)) {
+            writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid multipart body"}""")
+            return
+        }
+
+        // Read part headers
+        var rawFilename: String? = null
+        while (true) {
+            val line = readAsciiLine(input) ?: break
+            if (line.isEmpty()) break
+            if (line.lowercase().startsWith("content-disposition:")) {
+                rawFilename = extractFilename(line)
+            }
+        }
+
+        val safeName = RomExtensionRouter.sanitizeFilename(rawFilename.orEmpty())
+        if (safeName.isEmpty()) {
+            _events.tryEmit(TransferEvent.UploadRejected(rawFilename.orEmpty(), "Invalid filename"))
+            writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid filename"}""")
+            return
+        }
+
+        when (val decision = RomExtensionRouter.route(safeName, queryTarget)) {
+            is RouteDecision.Ambiguous -> {
+                val candidatesJson = decision.candidates.joinToString(",") { "\"${it.folderName}\"" }
+                _events.tryEmit(TransferEvent.UploadRejected(safeName, "Ambiguous extension"))
+                writeResponse(
+                    output,
+                    409,
+                    "Conflict",
+                    "application/json",
+                    """{"error":"ambiguous","filename":"$safeName","candidates":[$candidatesJson]}""",
+                )
+                return
+            }
+            is RouteDecision.Unsupported -> {
+                _events.tryEmit(TransferEvent.UploadRejected(safeName, "Unsupported extension .${decision.extension}"))
+                writeResponse(
+                    output,
+                    415,
+                    "Unsupported Media Type",
+                    "application/json",
+                    """{"error":"unsupported","extension":"${decision.extension}"}""",
+                )
+                return
+            }
+            is RouteDecision.Direct -> {
+                val destFile = RomExtensionRouter.resolveDestinationFile(storageRoot, safeName, queryTarget)
+                if (destFile == null) {
+                    writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid destination"}""")
+                    return
+                }
+                destFile.parentFile?.mkdirs()
+                val partFile = File(destFile.parentFile, "$safeName.part")
+                val boundaryMarker = "\r\n--$boundary".toByteArray(Charsets.US_ASCII)
+
+                val writtenBytes = try {
+                    FileOutputStream(partFile).use { fos ->
+                        streamUntilBoundary(input, fos, boundaryMarker)
+                    }
+                } catch (e: Exception) {
+                    partFile.delete()
+                    writeResponse(output, 500, "Internal Server Error", "application/json", """{"error":"Write failed"}""")
+                    return
+                }
+
+                if (destFile.exists()) destFile.delete()
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                _events.tryEmit(TransferEvent.FileReceived(destFile, decision.systemId, writtenBytes))
+                onFileReceived(destFile, decision.systemId)
+                writeResponse(
+                    output,
+                    200,
+                    "OK",
+                    "application/json",
+                    """{"status":"ok","file":"$safeName","target":"${decision.relativeDir}","bytes":$writtenBytes}""",
+                )
+            }
+        }
+    }
+
+    /**
+     * Streams bytes from [input] into [output] until [marker] is encountered,
+     * keeping only a small rolling window of size `BUFFER_SIZE + marker.size` in memory.
+     */
+    private fun streamUntilBoundary(input: InputStream, output: OutputStream, marker: ByteArray): Long {
+        val readBuf = ByteArray(BUFFER_SIZE)
+        var tail = ByteArray(0)
+        var totalWritten = 0L
+
+        while (true) {
+            val read = input.read(readBuf)
+            if (read == -1) {
+                if (tail.isNotEmpty()) {
+                    output.write(tail)
+                    totalWritten += tail.size
+                }
+                return totalWritten
+            }
+
+            val combined = ByteArray(tail.size + read)
+            System.arraycopy(tail, 0, combined, 0, tail.size)
+            System.arraycopy(readBuf, 0, combined, tail.size, read)
+
+            val matchIdx = indexOfBytes(combined, marker)
+            if (matchIdx >= 0) {
+                if (matchIdx > 0) {
+                    output.write(combined, 0, matchIdx)
+                    totalWritten += matchIdx
+                }
+                return totalWritten
+            }
+
+            val keep = (marker.size - 1).coerceAtMost(combined.size)
+            val flushLen = combined.size - keep
+            if (flushLen > 0) {
+                output.write(combined, 0, flushLen)
+                totalWritten += flushLen
+            }
+            tail = combined.copyOfRange(flushLen, combined.size)
+        }
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        val limit = haystack.size - needle.size
+        outer@ for (i in 0..limit) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    private fun readAsciiLine(input: InputStream): String? {
+        val baos = ByteArrayOutputStream(128)
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                return if (baos.size() == 0) null else baos.toString("ISO-8859-1")
+            }
+            if (b == '\n'.code) break
+            if (b != '\r'.code) baos.write(b)
+        }
+        return baos.toString("ISO-8859-1")
+    }
+
+    private fun extractBoundary(contentType: String): String? {
+        val part = contentType.split(';')
+            .map { it.trim() }
+            .firstOrNull { it.lowercase().startsWith("boundary=") }
+            ?: return null
+        return part.substringAfter('=').trim().trim('"').takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractFilename(disposition: String): String? {
+        val match = Regex("""filename="([^"]+)"""").find(disposition)
+        return match?.groupValues?.getOrNull(1)
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        return query.split('&').mapNotNull { pair ->
+            val eq = pair.indexOf('=')
+            if (eq <= 0) null
+            else URLDecoder.decode(pair.substring(0, eq), "UTF-8") to
+                URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+        }.toMap()
+    }
+
+    private fun writeResponse(
+        output: OutputStream,
+        code: Int,
+        reason: String,
+        contentType: String,
+        body: String,
+    ) {
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val header = buildString {
+            append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n")
+            append("Content-Type: ").append(contentType).append("\r\n")
+            append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        output.write(header.toByteArray(Charsets.US_ASCII))
+        output.write(bodyBytes)
+        output.flush()
+    }
+
+    companion object {
+        const val DEFAULT_PORT = 8080
+        private const val BUFFER_SIZE = 64 * 1024
+
+        private val UPLOAD_HTML = """
+            <!doctype html>
+            <html lang="fr">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>dip/tyk · Wi-Fi Drop</title>
+              <style>
+                body{margin:0;background:#06070a;color:#fafafa;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
+                .card{width:min(520px,90vw);padding:32px;border:1px solid #22252e;border-radius:16px;background:#0c0e14}
+                h1{font-size:18px;letter-spacing:.12em;margin:0 0 8px;font-weight:500}
+                p{color:#8a90a0;font-size:13px;margin:0 0 20px}
+                select,input[type=file]{width:100%;margin-bottom:14px;padding:10px;border-radius:10px;border:1px solid #262a35;background:#12151f;color:#fafafa}
+                button{width:100%;padding:12px;border:0;border-radius:10px;background:#fafafa;color:#06070a;font-weight:600;cursor:pointer}
+                #status{margin-top:16px;font-size:13px;color:#9cc7ff}
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>dip/tyk · WI-FI DROP</h1>
+                <p>Glisse ou sélectionne une ROM / BIOS. Le tri vers /sdcard/ROMs/ est automatique.</p>
+                <select id="target">
+                  <option value="">Tri automatique par extension</option>
+                  <option value="ps2">PlayStation 2 (ps2)</option>
+                  <option value="psx">PlayStation (psx)</option>
+                  <option value="gc">GameCube (gc)</option>
+                  <option value="wii">Wii (wii)</option>
+                  <option value="switch">Nintendo Switch (switch)</option>
+                  <option value="n3ds">Nintendo 3DS (n3ds)</option>
+                  <option value="nds">Nintendo DS (nds)</option>
+                  <option value="psp">PSP (psp)</option>
+                  <option value="psvita">PS Vita (psvita)</option>
+                  <option value="dreamcast">Dreamcast (dreamcast)</option>
+                  <option value="snes">Super Nintendo (snes)</option>
+                  <option value="bios">BIOS (/sdcard/BIOS)</option>
+                </select>
+                <input id="file" type="file">
+                <button id="send">Envoyer vers AYN Thor</button>
+                <div id="status"></div>
+              </div>
+              <script>
+                document.getElementById('send').onclick = () => {
+                  const f = document.getElementById('file').files[0];
+                  if (!f) return;
+                  const t = document.getElementById('target').value;
+                  const url = t ? '/upload?target=' + encodeURIComponent(t) : '/upload';
+                  const fd = new FormData();
+                  fd.append('file', f);
+                  const xhr = new XMLHttpRequest();
+                  const st = document.getElementById('status');
+                  xhr.upload.onprogress = e => {
+                    if (e.lengthComputable) st.textContent = 'Envoi ' + Math.round(e.loaded * 100 / e.total) + '%…';
+                  };
+                  xhr.onload = () => { st.textContent = xhr.status + ' · ' + xhr.responseText; };
+                  xhr.onerror = () => { st.textContent = 'Erreur réseau'; };
+                  xhr.open('POST', url);
+                  xhr.send(fd);
+                };
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+}

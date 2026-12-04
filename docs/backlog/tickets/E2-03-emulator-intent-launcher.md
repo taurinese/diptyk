@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P0
 size: M
 type: feature
-status: Todo
+status: Done
 depends_on: [E2-02]
 implements: [FR-006]
-issue: null
+issue: 5
 ---
 
 # E2-03 — Launch ROMs directly in the 11 installed emulators

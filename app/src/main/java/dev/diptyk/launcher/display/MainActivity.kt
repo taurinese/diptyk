@@ -1,0 +1,290 @@
+package dev.diptyk.launcher.display
+
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import dev.diptyk.launcher.launch.EmulatorLauncher
+import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.RomScanner
+import dev.diptyk.launcher.state.ConsolePreferences
+import dev.diptyk.launcher.state.LauncherState
+import dev.diptyk.launcher.state.StudioZone
+import dev.diptyk.launcher.ui.ConsoleGameFilter
+import dev.diptyk.launcher.ui.LaptopAction
+import dev.diptyk.launcher.ui.TopStudioView
+import dev.diptyk.launcher.ui.ZoneInputHandler
+import dev.diptyk.launcher.wifidrop.LanAddressResolver
+import dev.diptyk.launcher.wifidrop.WifiDropServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : AppCompatActivity() {
+
+    val launcherState = LauncherState()
+    private val zoneInputHandler = ZoneInputHandler(launcherState)
+    private val romScanner = RomScanner()
+
+    private lateinit var displayManager: DisplayManager
+    private lateinit var consolePreferences: ConsolePreferences
+    private lateinit var topStudioView: TopStudioView
+    private var uiScope: CoroutineScope? = null
+    private var bottomPresentation: BottomPresentation? = null
+    private var attachedDisplayId: Int? = null
+    private var cachedGames: List<GameEntry> = emptyList()
+    private var lastAppliedConsoleId: String? = null
+    private var wifiDropServer: WifiDropServer? = null
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = attachSecondaryDisplayIfAvailable()
+        override fun onDisplayRemoved(displayId: Int) = handleDisplayRemoved(displayId)
+        override fun onDisplayChanged(displayId: Int) = Unit
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableImmersiveFullscreen()
+
+        consolePreferences = ConsolePreferences(this)
+        launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
+
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        topStudioView = TopStudioView(this) { zone ->
+            launcherState.selectZone(zone)
+        }
+        setContentView(topStudioView)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        uiScope = scope
+        scope.launch {
+            launcherState.uiState.collect { ui ->
+                topStudioView.render(ui.activeConsoleId, ui.activeZone)
+                bottomPresentation?.showZone(ui.activeZone)
+                bottomPresentation?.consoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
+                updateWifiDropLifecycle(ui.activeZone)
+                if (ui.activeConsoleId != lastAppliedConsoleId) {
+                    lastAppliedConsoleId = ui.activeConsoleId
+                    applyFilteredGames(ui.activeConsoleId)
+                }
+            }
+        }
+        displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        attachSecondaryDisplayIfAvailable()
+        rescanLibraryAsync()
+    }
+
+    override fun onStop() {
+        stopWifiDropServer()
+        uiScope?.cancel()
+        uiScope = null
+        displayManager.unregisterDisplayListener(displayListener)
+        detachSecondaryDisplay()
+        super.onStop()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (zoneInputHandler.onKeyDown(keyCode)) return true
+
+        val activeZone = launcherState.uiState.value.activeZone
+        if (activeZone == StudioZone.TV) {
+            val switcher = bottomPresentation?.consoleSwitcherView
+            if (switcher != null) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { switcher.moveFocus(-1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { switcher.moveFocus(1); return true }
+                    KeyEvent.KEYCODE_BUTTON_A -> { switcher.confirmSelection(); return true }
+                    KeyEvent.KEYCODE_BUTTON_B -> { launcherState.selectZone(StudioZone.SHELF); return true }
+                }
+            }
+        }
+
+        if (activeZone == StudioZone.PC) {
+            val laptop = bottomPresentation?.laptopZoneView
+            if (laptop != null) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { laptop.moveFocus(-1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { laptop.moveFocus(1); return true }
+                    KeyEvent.KEYCODE_BUTTON_A -> { laptop.confirmAction(); return true }
+                    KeyEvent.KEYCODE_BUTTON_B -> { launcherState.selectZone(StudioZone.SHELF); return true }
+                }
+            }
+        }
+
+        val shelf = bottomPresentation?.shelfView
+        if (shelf != null && activeZone == StudioZone.SHELF) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
+                KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
+                KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
+                    shelf.controller.exitInspect(); return true
+                }
+                KeyEvent.KEYCODE_BUTTON_A -> { shelf.launchSelected(); return true }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun onSelectConsole(consoleId: String) {
+        consolePreferences.saveActiveConsoleId(consoleId)
+        launcherState.selectConsole(consoleId)
+    }
+
+    private fun onLaptopAction(action: LaptopAction) {
+        when (action) {
+            LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
+            LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
+            LaptopAction.RESCAN_LIBRARY -> {
+                bottomPresentation?.laptopZoneView?.setLastTransfer("Rescan de /sdcard/ROMs/…")
+                rescanLibraryAsync()
+            }
+        }
+    }
+
+    private fun launchStandaloneTool(packageName: String) {
+        EmulatorLauncher.launchApp(this, packageName).onFailure { err ->
+            Toast.makeText(this, err.message ?: "Application non installée", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun rescanLibraryAsync() {
+        uiScope?.launch {
+            val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
+            cachedGames = games
+            syncBottomLibrary()
+        }
+    }
+
+    private fun updateWifiDropLifecycle(zone: StudioZone) {
+        if (zone == StudioZone.PC) {
+            startWifiDropServer()
+        } else {
+            stopWifiDropServer()
+        }
+    }
+
+    private fun startWifiDropServer() {
+        val existing = wifiDropServer
+        if (existing != null && existing.isRunning) {
+            bottomPresentation?.laptopZoneView?.setServerState(
+                running = true,
+                ipv4 = LanAddressResolver.findLocalIpv4(this),
+                port = existing.boundPort,
+            )
+            return
+        }
+        val server = WifiDropServer(
+            port = WifiDropServer.DEFAULT_PORT,
+            onFileReceived = { file, _ ->
+                runOnUiThread {
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Reçu : ${file.name}")
+                    rescanLibraryAsync()
+                }
+            },
+        )
+        runCatching {
+            server.start()
+            wifiDropServer = server
+            bottomPresentation?.laptopZoneView?.setServerState(
+                running = true,
+                ipv4 = LanAddressResolver.findLocalIpv4(this),
+                port = server.boundPort,
+            )
+        }.onFailure { err ->
+            bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur serveur : ${err.message}")
+        }
+    }
+
+    private fun stopWifiDropServer() {
+        wifiDropServer?.stop()
+        wifiDropServer = null
+        bottomPresentation?.laptopZoneView?.setServerState(
+            running = false,
+            ipv4 = null,
+            port = WifiDropServer.DEFAULT_PORT,
+        )
+    }
+
+    private fun syncBottomLibrary() {
+        val counts = cachedGames.groupingBy { it.systemId }.eachCount()
+        bottomPresentation?.consoleSwitcherView?.setGameCounts(counts)
+        applyFilteredGames(launcherState.uiState.value.activeConsoleId)
+    }
+
+    private fun applyFilteredGames(consoleId: String) {
+        val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
+        bottomPresentation?.shelfView?.setGames(filtered)
+    }
+
+    private fun launchGame(game: GameEntry) {
+        bottomPresentation?.shelfView?.onStopRendering()
+        EmulatorLauncher.launch(this, game).onFailure { err ->
+            bottomPresentation?.shelfView?.onStartRendering()
+            Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    internal fun attachSecondaryDisplayIfAvailable() {
+        val secondary = SecondaryDisplaySelector.findSecondaryDisplay(displayManager)
+        if (secondary == null) {
+            detachSecondaryDisplay()
+            return
+        }
+        if (attachedDisplayId == secondary.displayId && bottomPresentation?.isShowing == true) {
+            return
+        }
+        detachSecondaryDisplay()
+        runCatching {
+            val presentation = BottomPresentation(
+                this,
+                secondary,
+                launcherState,
+                ::launchGame,
+                ::onSelectConsole,
+                ::onLaptopAction,
+            )
+            presentation.show()
+            bottomPresentation = presentation
+            attachedDisplayId = secondary.displayId
+            syncBottomLibrary()
+            launcherState.setSecondaryDisplayConnected(true)
+        }.onFailure {
+            detachSecondaryDisplay()
+        }
+    }
+
+    internal fun handleDisplayRemoved(displayId: Int) {
+        if (attachedDisplayId == displayId || bottomPresentation == null) {
+            detachSecondaryDisplay()
+        }
+    }
+
+    private fun detachSecondaryDisplay() {
+        runCatching { bottomPresentation?.dismiss() }
+        bottomPresentation = null
+        attachedDisplayId = null
+        launcherState.setSecondaryDisplayConnected(false)
+    }
+
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+}

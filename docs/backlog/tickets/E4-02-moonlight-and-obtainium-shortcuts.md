@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P2
 size: S
 type: feature
-status: Todo
+status: Done
 depends_on: [E4-01]
 implements: [FR-009]
-issue: null
+issue: 9
 ---
 
 # E4-02 — 1-tap Moonlight & Obtainium launchers in Laptop zone

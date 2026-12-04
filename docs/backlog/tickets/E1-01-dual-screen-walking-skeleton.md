@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P0
 size: M
 type: feature
-status: Todo
+status: Done
 depends_on: []
 implements: [FR-001]
-issue: null
+issue: 1
 ---
 
 # E1-01 — Build & run dual-display walking skeleton on AYN Thor

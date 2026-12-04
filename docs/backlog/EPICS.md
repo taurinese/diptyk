@@ -6,36 +6,36 @@
 
 | Epic | Milestone | Progress | Status |
 | :--- | :--- | :--- | :--- |
-| **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 0/2 | Todo |
-| **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 0/3 | Todo |
-| **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 0/2 | Todo |
-| **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 0/2 | Todo |
+| **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
+| **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
+| **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
+| **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
 
 ## E1 — Dual-Screen Walking Skeleton
 
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [E1-01 — Build & run dual-display walking skeleton on AYN Thor](./tickets/E1-01-dual-screen-walking-skeleton.md) | `P0` | `M` | **Todo** | — | — |
-| [E1-02 — Top-screen Cycles studio with 3 lighting focus states](./tickets/E1-02-top-studio-lighting-states.md) | `P0` | `S` | **Todo** | E1-01 | — |
+| [E1-01 — Build & run dual-display walking skeleton on AYN Thor](./tickets/E1-01-dual-screen-walking-skeleton.md) | `P0` | `M` | **Done** | — | #1 |
+| [E1-02 — Top-screen Cycles studio with 3 lighting focus states](./tickets/E1-02-top-studio-lighting-states.md) | `P0` | `S` | **Done** | E1-01 | #2 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [E2-01 — Scan /sdcard/ROMs and cache official boxart](./tickets/E2-01-rom-scanner-and-cover-cache.md) | `P0` | `M` | **Todo** | E1-01 | — |
-| [E2-02 — Render single-row centered 3D walnut shelf on Display 4](./tickets/E2-02-bottom-3d-single-row-shelf.md) | `P0` | `M` | **Todo** | E1-02, E2-01 | — |
-| [E2-03 — Launch ROMs directly in the 11 installed emulators](./tickets/E2-03-emulator-intent-launcher.md) | `P0` | `M` | **Todo** | E2-02 | — |
+| [E2-01 — Scan /sdcard/ROMs and cache official boxart](./tickets/E2-01-rom-scanner-and-cover-cache.md) | `P0` | `M` | **Done** | E1-01 | #3 |
+| [E2-02 — Render single-row centered 3D walnut shelf on Display 4](./tickets/E2-02-bottom-3d-single-row-shelf.md) | `P0` | `M` | **Done** | E1-02, E2-01 | #4 |
+| [E2-03 — Launch ROMs directly in the 11 installed emulators](./tickets/E2-03-emulator-intent-launcher.md) | `P0` | `M` | **Done** | E2-02 | #5 |
 
 ## E3 — Console Switcher & Studio Variants
 
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [E3-01 — Minimalist console switcher on Display 4 linked to top studio](./tickets/E3-01-console-switcher-panel.md) | `P1` | `S` | **Todo** | E1-02, E2-02 | — |
-| [E3-02 — Render & bundle Cycles CRT/OLED studio variants for core consoles](./tickets/E3-02-cycles-console-studio-variants.md) | `P1` | `M` | **Todo** | E3-01 | — |
+| [E3-01 — Minimalist console switcher on Display 4 linked to top studio](./tickets/E3-01-console-switcher-panel.md) | `P1` | `S` | **Done** | E1-02, E2-02 | #6 |
+| [E3-02 — Render & bundle Cycles CRT/OLED studio variants for core consoles](./tickets/E3-02-cycles-console-studio-variants.md) | `P1` | `M` | **Done** | E3-01 | #7 |
 
 ## E4 — Laptop Zone (Wi-Fi Drop & Tools)
 
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [E4-01 — On-demand streaming Wi-Fi Drop HTTP server with auto-sort](./tickets/E4-01-wifi-drop-streaming-server.md) | `P1` | `M` | **Todo** | E1-02, E2-01 | — |
-| [E4-02 — 1-tap Moonlight & Obtainium launchers in Laptop zone](./tickets/E4-02-moonlight-and-obtainium-shortcuts.md) | `P2` | `S` | **Todo** | E4-01 | — |
+| [E4-01 — On-demand streaming Wi-Fi Drop HTTP server with auto-sort](./tickets/E4-01-wifi-drop-streaming-server.md) | `P1` | `M` | **Done** | E1-02, E2-01 | #8 |
+| [E4-02 — 1-tap Moonlight & Obtainium launchers in Laptop zone](./tickets/E4-02-moonlight-and-obtainium-shortcuts.md) | `P2` | `S` | **Done** | E4-01 | #9 |

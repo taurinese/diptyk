@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P0
 size: M
 type: feature
-status: Todo
+status: Done
 depends_on: [E1-02, E2-01]
 implements: [FR-003, FR-004]
-issue: null
+issue: 4
 ---
 
 # E2-02 — Render single-row centered 3D walnut shelf on Display 4
@@ -19,7 +19,8 @@ Brings the validated single-row smoked-walnut 3D shelf onto the AYN Thor's botto
 
 ## Files
 - Create: `app/src/main/java/dev/diptyk/launcher/ui/BottomShelfView.kt`
-- Create: `app/src/main/assets/shelf/index.html` *(or Filament scene per OQ-001 resolution)*
+- Create: `app/src/main/java/dev/diptyk/launcher/ui/FilamentShelfRenderer.kt`
+- Create: `app/src/main/assets/models/{shelf.glb,case_dvd.glb,case_switch.glb,case_3ds.glb,case_ps1.glb,case_snes.glb}`
 - Modify: `app/src/main/java/dev/diptyk/launcher/display/BottomPresentation.kt`
 
 ## Interfaces

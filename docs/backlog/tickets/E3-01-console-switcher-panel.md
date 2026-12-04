@@ -6,10 +6,10 @@ milestone: v0.1.0
 priority: P1
 size: S
 type: feature
-status: Todo
+status: Done
 depends_on: [E1-02, E2-02]
 implements: [FR-007]
-issue: null
+issue: 6
 ---
 
 # E3-01 — Minimalist console switcher on Display 4 linked to top studio
