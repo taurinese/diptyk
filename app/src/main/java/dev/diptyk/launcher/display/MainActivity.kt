@@ -20,6 +20,8 @@ import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.TopStudioView
 import dev.diptyk.launcher.ui.ZoneInputHandler
+import dev.diptyk.launcher.wifidrop.LanAddressResolver
+import dev.diptyk.launcher.wifidrop.WifiDropServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private var attachedDisplayId: Int? = null
     private var cachedGames: List<GameEntry> = emptyList()
     private var lastAppliedConsoleId: String? = null
+    private var wifiDropServer: WifiDropServer? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = attachSecondaryDisplayIfAvailable()
@@ -71,6 +74,7 @@ class MainActivity : AppCompatActivity() {
                 topStudioView.render(ui.activeConsoleId, ui.activeZone)
                 bottomPresentation?.showZone(ui.activeZone)
                 bottomPresentation?.consoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
+                updateWifiDropLifecycle(ui.activeZone)
                 if (ui.activeConsoleId != lastAppliedConsoleId) {
                     lastAppliedConsoleId = ui.activeConsoleId
                     applyFilteredGames(ui.activeConsoleId)
@@ -79,14 +83,11 @@ class MainActivity : AppCompatActivity() {
         }
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         attachSecondaryDisplayIfAvailable()
-        scope.launch {
-            val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
-            cachedGames = games
-            syncBottomLibrary()
-        }
+        rescanLibraryAsync()
     }
 
     override fun onStop() {
+        stopWifiDropServer()
         uiScope?.cancel()
         uiScope = null
         displayManager.unregisterDisplayListener(displayListener)
@@ -128,6 +129,64 @@ class MainActivity : AppCompatActivity() {
     private fun onSelectConsole(consoleId: String) {
         consolePreferences.saveActiveConsoleId(consoleId)
         launcherState.selectConsole(consoleId)
+    }
+
+    private fun rescanLibraryAsync() {
+        uiScope?.launch {
+            val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
+            cachedGames = games
+            syncBottomLibrary()
+        }
+    }
+
+    private fun updateWifiDropLifecycle(zone: StudioZone) {
+        if (zone == StudioZone.PC) {
+            startWifiDropServer()
+        } else {
+            stopWifiDropServer()
+        }
+    }
+
+    private fun startWifiDropServer() {
+        val existing = wifiDropServer
+        if (existing != null && existing.isRunning) {
+            bottomPresentation?.laptopZoneView?.setServerState(
+                running = true,
+                ipv4 = LanAddressResolver.findLocalIpv4(this),
+                port = existing.boundPort,
+            )
+            return
+        }
+        val server = WifiDropServer(
+            port = WifiDropServer.DEFAULT_PORT,
+            onFileReceived = { file, _ ->
+                runOnUiThread {
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Reçu : ${file.name}")
+                    rescanLibraryAsync()
+                }
+            },
+        )
+        runCatching {
+            server.start()
+            wifiDropServer = server
+            bottomPresentation?.laptopZoneView?.setServerState(
+                running = true,
+                ipv4 = LanAddressResolver.findLocalIpv4(this),
+                port = server.boundPort,
+            )
+        }.onFailure { err ->
+            bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur serveur : ${err.message}")
+        }
+    }
+
+    private fun stopWifiDropServer() {
+        wifiDropServer?.stop()
+        wifiDropServer = null
+        bottomPresentation?.laptopZoneView?.setServerState(
+            running = false,
+            ipv4 = null,
+            port = WifiDropServer.DEFAULT_PORT,
+        )
     }
 
     private fun syncBottomLibrary() {
