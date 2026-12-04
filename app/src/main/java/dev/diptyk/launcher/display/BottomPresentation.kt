@@ -12,6 +12,7 @@ import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
+import dev.diptyk.launcher.ui.LaptopZoneView
 import java.io.File
 
 class BottomPresentation(
@@ -28,6 +29,9 @@ class BottomPresentation(
     var consoleSwitcherView: ConsoleSwitcherView? = null
         private set
 
+    var laptopZoneView: LaptopZoneView? = null
+        private set
+
     private var currentZone: StudioZone = StudioZone.SHELF
     private var isStarted: Boolean = false
 
@@ -39,40 +43,42 @@ class BottomPresentation(
             setActiveConsoleId(launcherState.uiState.value.activeConsoleId)
             visibility = View.GONE
         }
+        val laptop = LaptopZoneView(context).apply {
+            visibility = View.GONE
+        }
 
         val root = FrameLayout(context).apply {
-            addView(
-                shelf,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
+            val match = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
             )
-            addView(
-                switcher,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
+            addView(shelf, match)
+            addView(switcher, FrameLayout.LayoutParams(match))
+            addView(laptop, FrameLayout.LayoutParams(match))
         }
 
         shelfView = shelf
         consoleSwitcherView = switcher
+        laptopZoneView = laptop
         setContentView(root)
         showZone(launcherState.uiState.value.activeZone)
     }
 
     fun showZone(zone: StudioZone) {
         currentZone = zone
+        val showShelf = zone == StudioZone.SHELF
         val showSwitcher = zone == StudioZone.TV
+        val showLaptop = zone == StudioZone.PC
+
+        shelfView?.visibility = if (showShelf) View.VISIBLE else View.GONE
         consoleSwitcherView?.visibility = if (showSwitcher) View.VISIBLE else View.GONE
-        shelfView?.visibility = if (showSwitcher) View.GONE else View.VISIBLE
+        laptopZoneView?.visibility = if (showLaptop) View.VISIBLE else View.GONE
+
         if (isStarted) {
-            if (showSwitcher) {
-                shelfView?.onStopRendering()
-            } else {
+            if (showShelf) {
                 shelfView?.onStartRendering()
+            } else {
+                shelfView?.onStopRendering()
             }
         }
     }
@@ -80,7 +86,7 @@ class BottomPresentation(
     override fun onStart() {
         super.onStart()
         isStarted = true
-        if (currentZone != StudioZone.TV) {
+        if (currentZone == StudioZone.SHELF) {
             shelfView?.onStartRendering()
         }
     }
