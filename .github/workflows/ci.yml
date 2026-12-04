@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  backlog-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate backlog & preflight
+        run: |
+          python3 .agents/skills/oss-project-blueprint/scripts/backlog.py lint
+          bash .agents/skills/oss-project-blueprint/scripts/preflight.sh
+
+      - name: Build & test Android (when Gradle wrapper exists)
+        if: hashFiles('gradlew') != ''
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug
