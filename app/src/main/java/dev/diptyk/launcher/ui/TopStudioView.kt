@@ -15,13 +15,16 @@ object StudioAssetResolver {
 
     private const val FALLBACK_CONSOLE = "gc"
 
+    val CORE_CONSOLES: Set<String> = setOf("gc", "ps2", "snes", "psx", "switch", "n3ds")
+
     fun assetPath(consoleId: String, zone: StudioZone): String {
+        val normalized = consoleId.trim().lowercase()
         val stateSuffix = when (zone) {
             StudioZone.TV -> "tv"
             StudioZone.SHELF -> "shelf"
             StudioZone.PC -> "pc"
         }
-        return "studio/${consoleId}_$stateSuffix.webp"
+        return "studio/${normalized}_$stateSuffix.webp"
     }
 
     fun resolveExisting(assets: AssetManager, consoleId: String, zone: StudioZone): String {
@@ -54,6 +57,8 @@ class TopStudioView(
     }
 
     private val bitmapCache = LinkedHashMap<String, Bitmap>(6, 0.75f, true)
+
+    private var backAssetPath: String? = null
 
     var currentAssetPath: String? = null
         private set
@@ -90,6 +95,7 @@ class TopStudioView(
         currentAssetPath = targetPath
 
         if (previousPath != null) {
+            backAssetPath = previousPath
             bitmapCache[previousPath]?.let { backImage.setImageBitmap(it) }
         }
         frontImage.animate().cancel()
@@ -113,12 +119,10 @@ class TopStudioView(
         if (decoded != null) {
             bitmapCache[assetPath] = decoded
             while (bitmapCache.size > MAX_CACHED_BITMAPS) {
-                val oldestKey = bitmapCache.entries.first().key
-                if (oldestKey != currentAssetPath) {
-                    bitmapCache.remove(oldestKey)?.recycle()
-                } else {
-                    break
-                }
+                val oldestKey = bitmapCache.entries.firstOrNull {
+                    it.key != currentAssetPath && it.key != backAssetPath
+                }?.key ?: break
+                bitmapCache.remove(oldestKey)?.recycle()
             }
         }
         return decoded
@@ -136,6 +140,6 @@ class TopStudioView(
 
     private companion object {
         const val CROSSFADE_MS = 240L
-        const val MAX_CACHED_BITMAPS = 6
+        const val MAX_CACHED_BITMAPS = 9
     }
 }
