@@ -6,7 +6,7 @@
 
 | Epic | Milestone | Progress | Status |
 | :--- | :--- | :--- | :--- |
-| **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 1/2 | Todo |
+| **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 0/3 | Todo |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 0/2 | Todo |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 0/2 | Todo |
@@ -16,7 +16,7 @@
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E1-01 — Build & run dual-display walking skeleton on AYN Thor](./tickets/E1-01-dual-screen-walking-skeleton.md) | `P0` | `M` | **Done** | — | #1 |
-| [E1-02 — Top-screen Cycles studio with 3 lighting focus states](./tickets/E1-02-top-studio-lighting-states.md) | `P0` | `S` | **Todo** | E1-01 | #2 |
+| [E1-02 — Top-screen Cycles studio with 3 lighting focus states](./tickets/E1-02-top-studio-lighting-states.md) | `P0` | `S` | **Done** | E1-01 | #2 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
