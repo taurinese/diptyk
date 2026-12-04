@@ -1,9 +1,12 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to publish as a downloadable GitHub Release (e.g. v0.2.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -12,14 +15,21 @@ jobs:
   release-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout tag
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
 
       - name: Set up JDK 17
+        if: hashFiles('gradlew') != ''
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Setup Gradle
+        if: hashFiles('gradlew') != ''
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build APK
         if: hashFiles('gradlew') != ''
@@ -30,6 +40,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           generate_release_notes: true
           files: |
             app/build/outputs/apk/debug/*.apk
