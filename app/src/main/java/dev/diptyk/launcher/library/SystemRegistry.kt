@@ -1,5 +1,11 @@
 package dev.diptyk.launcher.library
 
+enum class Brand(val displayName: String) {
+    NINTENDO("Nintendo"),
+    SONY("Sony"),
+    SEGA("Sega"),
+}
+
 enum class TvStyle {
     CRT,
     OLED,
@@ -43,6 +49,7 @@ enum class SystemId(val folderName: String) {
 
 data class SystemSpec(
     val id: SystemId,
+    val brand: Brand,
     val displayName: String,
     val tvStyle: TvStyle,
     val caseFormat: CaseFormat,
@@ -51,13 +58,17 @@ data class SystemSpec(
     val emulatorLabel: String,
     val libretroCore: String? = null,
     val libretroThumbRepo: String? = null,
+    val consoleModelAsset: String = "models/consoles/${id.folderName}.glb",
 )
 
 object SystemRegistry {
 
+    val brands: List<Brand> = listOf(Brand.NINTENDO, Brand.SONY, Brand.SEGA)
+
     val all: List<SystemSpec> = listOf(
         SystemSpec(
             id = SystemId.GC,
+            brand = Brand.NINTENDO,
             displayName = "GameCube",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_GC,
@@ -68,6 +79,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.WII,
+            brand = Brand.NINTENDO,
             displayName = "Wii",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_GC,
@@ -78,6 +90,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.PS2,
+            brand = Brand.SONY,
             displayName = "PlayStation 2",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_PS2,
@@ -88,6 +101,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.PSX,
+            brand = Brand.SONY,
             displayName = "PlayStation",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.JEWEL_PS1,
@@ -98,6 +112,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.SWITCH,
+            brand = Brand.NINTENDO,
             displayName = "Nintendo Switch",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SWITCH_SLIM,
@@ -108,6 +123,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.N3DS,
+            brand = Brand.NINTENDO,
             displayName = "Nintendo 3DS",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SQUARE_3DS,
@@ -118,6 +134,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.NDS,
+            brand = Brand.NINTENDO,
             displayName = "Nintendo DS",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SQUARE_3DS,
@@ -128,6 +145,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.PSP,
+            brand = Brand.SONY,
             displayName = "PSP",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SWITCH_SLIM,
@@ -138,6 +156,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.PSVITA,
+            brand = Brand.SONY,
             displayName = "PS Vita",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SWITCH_SLIM,
@@ -148,6 +167,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.DREAMCAST,
+            brand = Brand.SEGA,
             displayName = "Dreamcast",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.JEWEL_PS1,
@@ -158,6 +178,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.SNES,
+            brand = Brand.NINTENDO,
             displayName = "Super Nintendo",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.LANDSCAPE_SNES,
@@ -169,6 +190,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.NES,
+            brand = Brand.NINTENDO,
             displayName = "NES",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_GC,
@@ -180,6 +202,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.GBA,
+            brand = Brand.NINTENDO,
             displayName = "Game Boy Advance",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SQUARE_3DS,
@@ -191,6 +214,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.GBC,
+            brand = Brand.NINTENDO,
             displayName = "Game Boy Color",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SQUARE_3DS,
@@ -202,6 +226,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.GB,
+            brand = Brand.NINTENDO,
             displayName = "Game Boy",
             tvStyle = TvStyle.OLED,
             caseFormat = CaseFormat.SQUARE_3DS,
@@ -213,6 +238,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.N64,
+            brand = Brand.NINTENDO,
             displayName = "Nintendo 64",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.LANDSCAPE_SNES,
@@ -224,6 +250,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.MEGADRIVE,
+            brand = Brand.SEGA,
             displayName = "Mega Drive",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_GC,
@@ -235,6 +262,7 @@ object SystemRegistry {
         ),
         SystemSpec(
             id = SystemId.SATURN,
+            brand = Brand.SEGA,
             displayName = "Saturn",
             tvStyle = TvStyle.CRT,
             caseFormat = CaseFormat.DVD_GC,
@@ -248,7 +276,9 @@ object SystemRegistry {
 
     private val byId = all.associateBy { it.id }
     private val byFolder = all.associateBy { it.id.folderName }
+    private val groupedByBrand = brands.associateWith { brand -> all.filter { it.brand == brand } }
 
     fun specFor(id: SystemId): SystemSpec = byId.getValue(id)
     fun byFolderName(folder: String): SystemSpec? = byFolder[folder.lowercase()]
+    fun byBrand(brand: Brand): List<SystemSpec> = groupedByBrand[brand].orEmpty()
 }

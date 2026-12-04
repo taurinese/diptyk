@@ -78,9 +78,14 @@ class BottomPresentation(
 
         if (isStarted) {
             if (showShelf) {
+                consoleSwitcherView?.onStopRendering()
                 shelfView?.onStartRendering()
+            } else if (showSwitcher) {
+                shelfView?.onStopRendering()
+                consoleSwitcherView?.onStartRendering()
             } else {
                 shelfView?.onStopRendering()
+                consoleSwitcherView?.onStopRendering()
             }
         }
     }
@@ -88,20 +93,24 @@ class BottomPresentation(
     override fun onStart() {
         super.onStart()
         isStarted = true
-        if (currentZone == StudioZone.SHELF) {
-            shelfView?.onStartRendering()
+        when (currentZone) {
+            StudioZone.SHELF -> shelfView?.onStartRendering()
+            StudioZone.TV -> consoleSwitcherView?.onStartRendering()
+            StudioZone.PC -> Unit
         }
     }
 
     override fun onStop() {
         isStarted = false
         shelfView?.onStopRendering()
+        consoleSwitcherView?.onStopRendering()
         super.onStop()
     }
 
     override fun dismiss() {
         isStarted = false
         shelfView?.onDestroyRendering()
+        consoleSwitcherView?.onDestroyRendering()
         super.dismiss()
     }
 }
