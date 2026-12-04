@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E1-01]
 implements: [FR-005]
-issue: null
+issue: 3
 ---
 
 # E2-01 — Scan /sdcard/ROMs and cache official boxart

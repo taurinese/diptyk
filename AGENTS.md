@@ -13,6 +13,8 @@ Project facts only. For planning, slicing, and execution rules, see [.agents/ski
 
 ## Hardware & Project Constraints
 - Target device: **AYN Thor** (Android 13, Snapdragon 8 Gen 2, Display `0` = `1920×1080`, Display `4` = `1240×1080`).
+- 3D engine: **Google Filament** (Vulkan PBR, `filament-android` + `gltfio-android`) on Display `4`; Cycles WebP lighting states on Display `0`.
+- Engineering discipline: **Strict TDD** (write failing JUnit5 / Robolectric tests first → implement → refactor; all tests must pass in CI before merge).
 - Controller: `Odin Controller` (`vendor=0x2020`, `product=0x0111`).
 - ROM paths: `/sdcard/ROMs/{nes,snes,gb,gbc,gba,n64,nds,n3ds,gc,wii,switch,psx,ps2,psp,psvita,dreamcast,megadrive,mastersystem,saturn,arcade,neogeo,pcengine}` and `/sdcard/BIOS/`.
 - Never commit ROMs, BIOS files, private LAN IPs, or third-party GPL code.

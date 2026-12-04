@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E1-01]
 implements: [FR-002]
-issue: null
+issue: 2
 ---
 
 # E1-02 — Top-screen Cycles studio with 3 lighting focus states
