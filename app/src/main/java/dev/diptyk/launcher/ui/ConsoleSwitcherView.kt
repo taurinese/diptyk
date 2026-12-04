@@ -6,15 +6,18 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.SurfaceView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import dev.diptyk.launcher.library.Brand
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.library.SystemSpec
 import dev.diptyk.launcher.library.TvStyle
+import kotlin.math.hypot
 
 object ConsoleGameFilter {
     fun filterByConsole(games: List<GameEntry>, consoleId: String): List<GameEntry> {
@@ -24,9 +27,9 @@ object ConsoleGameFilter {
 }
 
 /**
- * Pure minimalist dark typographic console switcher for Display 4 (1240x1080)
- * when the user focuses the TV / Console zone on Display 0.
- * Supports full Odin Controller D-Pad up/down + A navigation as well as touch.
+ * Full-bleed Display 4 (1240x1080) brand-grouped 3D console carousel rendered in Google Filament.
+ * Supports horizontal left/right scrolling (D-Pad / swipe), brand switching (L2/R2 / tap),
+ * and instant synchronized Display 0 studio morphing on selection.
  */
 @SuppressLint("ViewConstructor")
 class ConsoleSwitcherView(
@@ -34,218 +37,257 @@ class ConsoleSwitcherView(
     private val onSelectConsole: (String) -> Unit,
 ) : FrameLayout(context) {
 
-    val systems: List<SystemSpec> = SystemRegistry.all
+    val controller = ConsoleCarouselController()
 
-    var focusedIndex: Int = 0
-        private set
+    val systems: List<SystemSpec>
+        get() = controller.systems
+
+    val focusedIndex: Int
+        get() = controller.selectedIndex
+
+    val focusedSystem: SystemSpec
+        get() = controller.selectedSystem
+
+    val activeBrand: Brand
+        get() = controller.activeBrand
 
     var activeConsoleId: String = "gc"
         private set
 
-    val focusedSystem: SystemSpec
-        get() = systems[focusedIndex]
-
     private val gameCounts = mutableMapOf<SystemId, Int>()
-    private val rowHolders = mutableListOf<RowHolder>()
+    private val brandTabs = mutableMapOf<Brand, TextView>()
 
-    private val scrollView = ScrollView(context).apply {
-        isVerticalScrollBarEnabled = false
+    private val surfaceView = SurfaceView(context).apply {
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     }
 
-    private val listContainer = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(64, 48, 64, 96)
+    private val filamentRenderer = FilamentConsoleRenderer(context, surfaceView, controller)
+
+    private val titleView = TextView(context).apply {
+        setTextColor(Color.parseColor("#FAFAFA"))
+        textSize = 20f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+
+    private val badgeView = TextView(context).apply {
+        textSize = 10f
+        letterSpacing = 0.14f
+        setPadding(16, 6, 16, 6)
+    }
+
+    private val subtitleView = TextView(context).apply {
+        setTextColor(Color.parseColor("#8AFFFFFF"))
+        textSize = 12f
+    }
+
+    private val promptView = TextView(context).apply {
+        text = "◀▶ Console   ·   L2/R2 Marque   ·   A Sélectionner"
+        setTextColor(Color.parseColor("#99FFFFFF"))
+        textSize = 11f
+    }
+
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var moved = false
 
     init {
         setBackgroundColor(Color.parseColor("#06070A"))
+        addView(surfaceView)
 
-        val header = TextView(context).apply {
-            text = "SYSTÈMES"
-            setTextColor(Color.parseColor("#66FFFFFF"))
-            textSize = 11f
-            letterSpacing = 0.22f
-            setPadding(16, 0, 16, 20)
+        // Minimalist top brand switcher bar (Nintendo · Sony · Sega)
+        val topBg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#DD06070A"), Color.TRANSPARENT),
+        )
+        val brandBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = topBg
+            setPadding(32, 26, 32, 36)
         }
-        listContainer.addView(header)
-
-        systems.forEachIndexed { index, spec ->
-            val holder = buildRow(index, spec)
-            rowHolders.add(holder)
-            listContainer.addView(holder.root)
+        SystemRegistry.brands.forEach { brand ->
+            val tab = TextView(context).apply {
+                text = brand.displayName.uppercase()
+                textSize = 11f
+                letterSpacing = 0.20f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(28, 12, 28, 12)
+                setOnClickListener { selectBrand(brand) }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = 8
+                marginEnd = 8
+            }
+            brandTabs[brand] = tab
+            brandBar.addView(tab, lp)
         }
+        addView(brandBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
-        scrollView.addView(listContainer)
-        addView(scrollView)
-
+        // Whisper-quiet bottom metadata overlay
         val footerBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.TRANSPARENT, Color.parseColor("#EE06070A")),
         )
-        val footer = TextView(context).apply {
-            text = "▲▼ Naviguer   ·   A Sélectionner   ·   R1 Étagère"
-            setTextColor(Color.parseColor("#8AFFFFFF"))
-            textSize = 11f
-            gravity = Gravity.END
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM or Gravity.CENTER_VERTICAL
             background = footerBg
-            setPadding(36, 42, 48, 24)
+            setPadding(44, 52, 44, 28)
         }
+
+        val titleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(titleView)
+            addView(
+                badgeView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = 16 },
+            )
+        }
+
+        val metaCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleRow)
+            addView(subtitleView)
+        }
+
+        footer.addView(metaCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        footer.addView(promptView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
-        refreshRows()
+        setOnTouchListener { _, e -> handleTouch(e) }
+        refreshChrome()
+    }
+
+    private fun handleTouch(e: MotionEvent): Boolean {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; lastX = e.x; moved = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - lastX
+                if (hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 12.0) moved = true
+                controller.dragScroll(dx)
+                refreshChrome()
+                lastX = e.x
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!moved) {
+                    confirmSelection()
+                    performClick()
+                } else {
+                    controller.snapToSelected()
+                    refreshChrome()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     fun moveFocus(delta: Int) {
-        if (systems.isEmpty()) return
-        focusedIndex = Math.floorMod(focusedIndex + delta, systems.size)
-        refreshRows()
-        scrollFocusedIntoView()
+        controller.step(delta)
+        refreshChrome()
+    }
+
+    fun cycleBrand(delta: Int) {
+        controller.cycleBrand(delta)
+        filamentRenderer.rebuildConsoles(controller.systems)
+        refreshChrome()
+    }
+
+    fun selectBrand(brand: Brand) {
+        if (brand == controller.activeBrand) return
+        controller.selectBrand(brand)
+        filamentRenderer.rebuildConsoles(controller.systems)
+        refreshChrome()
     }
 
     fun confirmSelection() {
         val chosen = focusedSystem.id.folderName
         activeConsoleId = chosen
-        refreshRows()
+        refreshChrome()
         onSelectConsole(chosen)
     }
 
     fun setActiveConsoleId(consoleId: String) {
         val normalized = consoleId.trim().lowercase()
         activeConsoleId = normalized
-        val idx = systems.indexOfFirst { it.id.folderName == normalized }
-        if (idx >= 0) {
-            focusedIndex = idx
+        val brandChanged = controller.setActiveConsoleId(normalized)
+        if (brandChanged) {
+            filamentRenderer.rebuildConsoles(controller.systems)
         }
-        refreshRows()
-        scrollFocusedIntoView()
+        refreshChrome()
     }
 
     fun setGameCounts(counts: Map<SystemId, Int>) {
         gameCounts.clear()
         gameCounts.putAll(counts)
-        refreshRows()
+        refreshChrome()
     }
 
     fun gameCountFor(systemId: SystemId): Int = gameCounts[systemId] ?: 0
 
-    private fun buildRow(index: Int, spec: SystemSpec): RowHolder {
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 20, 24, 20)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = 8 }
-            setOnClickListener {
-                focusedIndex = index
-                confirmSelection()
-            }
+    fun onStartRendering() {
+        runCatching {
+            filamentRenderer.initialize()
+            filamentRenderer.resume()
         }
-
-        val leftCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val titleView = TextView(context).apply {
-            text = spec.displayName
-            textSize = 18f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-
-        val subView = TextView(context).apply {
-            text = spec.emulatorLabel
-            textSize = 11f
-        }
-
-        leftCol.addView(titleView)
-        leftCol.addView(subView)
-
-        val countView = TextView(context).apply {
-            textSize = 12f
-            setPadding(0, 0, 20, 0)
-        }
-
-        val tagView = TextView(context).apply {
-            text = if (spec.tvStyle == TvStyle.CRT) "CRT" else "OLED"
-            textSize = 10f
-            letterSpacing = 0.14f
-            setPadding(16, 6, 16, 6)
-        }
-
-        root.addView(leftCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(countView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        root.addView(tagView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-
-        return RowHolder(spec, root, titleView, subView, countView, tagView)
     }
 
-    private fun refreshRows() {
-        rowHolders.forEachIndexed { index, holder ->
-            val isFocused = index == focusedIndex
-            val isActive = holder.spec.id.folderName == activeConsoleId
-            val count = gameCountFor(holder.spec.id)
+    fun onStopRendering() {
+        filamentRenderer.pause()
+    }
 
-            val bg = GradientDrawable().apply {
-                cornerRadius = 14f
-                setColor(
-                    when {
-                        isFocused -> Color.parseColor("#1AFFFFFF")
-                        isActive -> Color.parseColor("#0DFFFFFF")
-                        else -> Color.TRANSPARENT
-                    },
-                )
-                if (isFocused) {
-                    setStroke(2, Color.parseColor("#55FFFFFF"))
-                } else if (isActive) {
-                    setStroke(1, Color.parseColor("#26FFFFFF"))
-                }
-            }
-            holder.root.background = bg
+    fun onDestroyRendering() {
+        filamentRenderer.destroy()
+    }
 
-            holder.titleView.setTextColor(
-                when {
-                    isFocused || isActive -> Color.parseColor("#FAFAFA")
-                    else -> Color.parseColor("#99FFFFFF")
-                },
+    private fun refreshChrome() {
+        brandTabs.forEach { (brand, tab) ->
+            val selected = brand == controller.activeBrand
+            tab.setTextColor(
+                if (selected) Color.parseColor("#FAFAFA") else Color.parseColor("#66FFFFFF"),
             )
-            holder.subView.setTextColor(
-                if (isFocused) Color.parseColor("#99FFFFFF") else Color.parseColor("#55FFFFFF"),
-            )
-
-            holder.countView.text = if (count > 0) "$count" else "—"
-            holder.countView.setTextColor(
-                if (count > 0) Color.parseColor("#CCFFFFFF") else Color.parseColor("#33FFFFFF"),
-            )
-
-            val isOled = holder.spec.tvStyle == TvStyle.OLED
-            holder.tagView.setTextColor(
-                if (isOled) Color.parseColor("#A5D6FF") else Color.parseColor("#F5C28B"),
-            )
-            holder.tagView.background = GradientDrawable().apply {
+            tab.background = GradientDrawable().apply {
                 cornerRadius = 999f
-                setColor(
-                    if (isOled) Color.parseColor("#1AA5D6FF") else Color.parseColor("#1AF5C28B"),
-                )
+                setColor(if (selected) Color.parseColor("#24FFFFFF") else Color.TRANSPARENT)
+                if (selected) setStroke(1, Color.parseColor("#44FFFFFF"))
             }
         }
-    }
 
-    private fun scrollFocusedIntoView() {
-        val row = rowHolders.getOrNull(focusedIndex)?.root ?: return
-        scrollView.post {
-            val targetY = (row.top - (scrollView.height / 3)).coerceAtLeast(0)
-            scrollView.smoothScrollTo(0, targetY)
+        val spec = focusedSystem
+        val count = gameCountFor(spec.id)
+        val countSuffix = when (count) {
+            0 -> "Aucun jeu"
+            1 -> "1 jeu"
+            else -> "$count jeux"
+        }
+        titleView.text = spec.displayName
+        subtitleView.text = "${spec.emulatorLabel} · $countSuffix"
+
+        val isOled = spec.tvStyle == TvStyle.OLED
+        badgeView.text = if (isOled) "OLED" else "CRT"
+        badgeView.setTextColor(
+            if (isOled) Color.parseColor("#A5D6FF") else Color.parseColor("#F5C28B"),
+        )
+        badgeView.background = GradientDrawable().apply {
+            cornerRadius = 999f
+            setColor(if (isOled) Color.parseColor("#1AA5D6FF") else Color.parseColor("#1AF5C28B"))
         }
     }
-
-    private data class RowHolder(
-        val spec: SystemSpec,
-        val root: LinearLayout,
-        val titleView: TextView,
-        val subView: TextView,
-        val countView: TextView,
-        val tagView: TextView,
-    )
 }

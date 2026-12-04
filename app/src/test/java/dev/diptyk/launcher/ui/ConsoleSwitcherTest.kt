@@ -44,11 +44,12 @@ class ConsoleSwitcherTest {
             prefs.saveActiveConsoleId(consoleId)
         }
 
-        assertEquals(SystemRegistry.all.size, view.systems.size)
+        // Starts on Nintendo (11 systems): GC (0), Wii (1), Switch (2), ...
+        assertEquals(11, view.systems.size)
         assertEquals(0, view.focusedIndex)
 
-        // Move down to Wii (1), PS2 (2), PSX (3), Switch (4)
-        repeat(4) { view.moveFocus(1) }
+        // Scroll horizontally left/right to Switch (index 2 in Nintendo)
+        repeat(2) { view.moveFocus(1) }
         assertEquals(SystemId.SWITCH, view.focusedSystem.id)
 
         // Confirm with button A
@@ -57,11 +58,12 @@ class ConsoleSwitcherTest {
         assertEquals("switch", state.uiState.value.activeConsoleId)
         assertEquals("switch", prefs.loadActiveConsoleId())
 
-        // Wrap upward from index 0 to last system
-        view.setActiveConsoleId("gc")
+        // Switch brand to Sony and wrap backward from index 0 to last Sony system (PS Vita)
+        view.cycleBrand(1)
         assertEquals(0, view.focusedIndex)
+        assertEquals(SystemId.PS2, view.focusedSystem.id)
         view.moveFocus(-1)
-        assertEquals(SystemRegistry.all.lastIndex, view.focusedIndex)
+        assertEquals(SystemId.PSVITA, view.focusedSystem.id)
     }
 
     @Test
