@@ -10,6 +10,7 @@
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
+| **E5 — Brand-Grouped 3D Console Carousel** | `v0.2.0` | 0/2 | Todo |
 
 ## E1 — Dual-Screen Walking Skeleton
 
@@ -39,3 +40,10 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E4-01 — On-demand streaming Wi-Fi Drop HTTP server with auto-sort](./tickets/E4-01-wifi-drop-streaming-server.md) | `P1` | `M` | **Done** | E1-02, E2-01 | #8 |
 | [E4-02 — 1-tap Moonlight & Obtainium launchers in Laptop zone](./tickets/E4-02-moonlight-and-obtainium-shortcuts.md) | `P2` | `S` | **Done** | E4-01 | #9 |
+
+## E5 — Brand-Grouped 3D Console Carousel
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E5-01 — Dedicated 3D console .glb models & Cycles studio renders for all 18 systems](./tickets/E5-01-per-console-3d-models-and-studio-renders.md) | `P1` | `M` | **Todo** | E3-02 | — |
+| [E5-02 — Brand-grouped 3D console carousel on Display 4 (Google Filament)](./tickets/E5-02-brand-grouped-3d-console-carousel.md) | `P1` | `M` | **Todo** | E3-01, E5-01 | — |
