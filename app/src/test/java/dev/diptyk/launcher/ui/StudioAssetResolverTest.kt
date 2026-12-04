@@ -46,8 +46,11 @@ class StudioAssetResolverTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals(coreConsoles.toSet(), StudioAssetResolver.CORE_CONSOLES)
 
-        val fallback = StudioAssetResolver.resolveExisting(context.assets, "dreamcast", StudioZone.TV)
-        assertEquals("studio/gc_tv.webp", fallback)
+        val crtFallback = StudioAssetResolver.resolveExisting(context.assets, "dreamcast", StudioZone.TV)
+        assertEquals("studio/gc_tv.webp", crtFallback)
+
+        val oledFallback = StudioAssetResolver.resolveExisting(context.assets, "psvita", StudioZone.TV)
+        assertEquals("studio/switch_tv.webp", oledFallback)
     }
 
     @Test
