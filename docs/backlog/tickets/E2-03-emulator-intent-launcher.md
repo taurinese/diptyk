@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E2-02]
 implements: [FR-006]
-issue: null
+issue: 5
 ---
 
 # E2-03 — Launch ROMs directly in the 11 installed emulators

@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: []
 implements: [FR-001]
-issue: null
+issue: 1
 ---
 
 # E1-01 — Build & run dual-display walking skeleton on AYN Thor

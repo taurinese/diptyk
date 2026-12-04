@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E1-02, E2-01]
 implements: [FR-008]
-issue: null
+issue: 8
 ---
 
 # E4-01 — On-demand streaming Wi-Fi Drop HTTP server with auto-sort

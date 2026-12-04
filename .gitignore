@@ -21,3 +21,7 @@ Thumbs.db
 *.env
 .env.*
 *.log
+
+# Python cache (skill scripts)
+__pycache__/
+*.pyc

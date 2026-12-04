@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E3-01]
 implements: [FR-002]
-issue: null
+issue: 7
 ---
 
 # E3-02 — Render & bundle Cycles CRT/OLED studio variants for core consoles

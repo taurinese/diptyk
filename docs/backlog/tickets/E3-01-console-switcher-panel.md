@@ -9,7 +9,7 @@ type: feature
 status: Todo
 depends_on: [E1-02, E2-02]
 implements: [FR-007]
-issue: null
+issue: 6
 ---
 
 # E3-01 — Minimalist console switcher on Display 4 linked to top studio
