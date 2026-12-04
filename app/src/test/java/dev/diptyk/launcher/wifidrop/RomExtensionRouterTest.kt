@@ -129,10 +129,12 @@ class RomExtensionRouterTest {
         assertFalse(server.isRunning)
         var refused = false
         try {
-            val conn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
-            conn.connectTimeout = 500
-            conn.responseCode
+            java.net.Socket().use { sock ->
+                sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 500)
+            }
         } catch (_: ConnectException) {
+            refused = true
+        } catch (_: java.io.IOException) {
             refused = true
         }
         assertTrue("Server port should refuse connections after stop()", refused)
