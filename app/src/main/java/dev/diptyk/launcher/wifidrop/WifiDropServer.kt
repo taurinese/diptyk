@@ -76,14 +76,16 @@ class WifiDropServer(
         if (running.get()) return
         val socket = ServerSocket(port)
         serverSocket = socket
-        workerPool = Executors.newCachedThreadPool()
+        workerPool = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "diptyk-wifidrop-worker").apply { isDaemon = true }
+        }
         running.set(true)
         _events.tryEmit(TransferEvent.ServerStarted(socket.localPort))
 
         acceptThread = Thread({
             while (running.get() && !socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
-                workerPool?.execute { handleClient(client) }
+                workerPool?.execute { runCatching { handleClient(client) } }
             }
         }, "diptyk-wifidrop-accept").apply {
             isDaemon = true

@@ -80,7 +80,7 @@ class RomExtensionRouterTest {
         assertEquals("gc", dest.parentFile?.name)
     }
 
-    @Test
+    @Test(timeout = 15_000)
     fun `WifiDropServer streams multipart uploads to disk and closes port on stop`() {
         val root = tempFolder.newFolder("drop_root")
         val received = mutableListOf<File>()
@@ -95,7 +95,10 @@ class RomExtensionRouterTest {
 
         try {
             // 1. GET / serves upload UI
-            val getConn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
+            val getConn = (URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+            }
             assertEquals(200, getConn.responseCode)
             val html = getConn.inputStream.bufferedReader().readText()
             assertTrue(html.contains("dip/tyk"))
@@ -137,7 +140,10 @@ class RomExtensionRouterTest {
 
     private fun uploadMultipart(port: Int, path: String, filename: String, bytes: ByteArray): Int {
         val boundary = "----DiptykTestBoundary98765"
-        val conn = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
+        val conn = (URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5_000
+            readTimeout = 5_000
+        }
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
