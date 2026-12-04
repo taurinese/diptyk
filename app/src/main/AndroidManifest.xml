@@ -5,6 +5,22 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+    <!-- Android 11+ (API 30+) package visibility for emulators & PC tools -->
+    <queries>
+        <package android:name="com.limelight" />
+        <package android:name="dev.imranr.obtainium" />
+        <package android:name="org.dolphinemu.dolphinemu" />
+        <package android:name="com.armsx2" />
+        <package android:name="com.github.stenzek.duckstation" />
+        <package android:name="org.ppsspp.ppsspp" />
+        <package android:name="com.flycast.emulator" />
+        <package android:name="org.azahar_emu.azahar" />
+        <package android:name="me.magnum.melonds" />
+        <package android:name="dev.eden.eden_emulator" />
+        <package android:name="org.vita3k.emulator" />
+        <package android:name="com.retroarch.aarch64" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="dip/tyk"

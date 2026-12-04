@@ -9,11 +9,14 @@ import android.graphics.Color
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
+import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.library.TvStyle
 import dev.diptyk.launcher.state.StudioZone
 
 object StudioAssetResolver {
 
-    private const val FALLBACK_CONSOLE = "gc"
+    private const val FALLBACK_CRT_CONSOLE = "gc"
+    private const val FALLBACK_OLED_CONSOLE = "switch"
 
     val CORE_CONSOLES: Set<String> = setOf("gc", "ps2", "snes", "psx", "switch", "n3ds")
 
@@ -30,7 +33,13 @@ object StudioAssetResolver {
     fun resolveExisting(assets: AssetManager, consoleId: String, zone: StudioZone): String {
         val primary = assetPath(consoleId, zone)
         if (assetExists(assets, primary)) return primary
-        return assetPath(FALLBACK_CONSOLE, zone)
+
+        val tvStyle = SystemRegistry.byFolderName(consoleId)?.tvStyle
+        if (tvStyle == TvStyle.OLED) {
+            val oledFallback = assetPath(FALLBACK_OLED_CONSOLE, zone)
+            if (assetExists(assets, oledFallback)) return oledFallback
+        }
+        return assetPath(FALLBACK_CRT_CONSOLE, zone)
     }
 
     private fun assetExists(assets: AssetManager, path: String): Boolean {
