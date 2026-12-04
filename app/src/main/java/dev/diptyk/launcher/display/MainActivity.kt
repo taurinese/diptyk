@@ -18,6 +18,7 @@ import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.ConsoleGameFilter
+import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.TopStudioView
 import dev.diptyk.launcher.ui.ZoneInputHandler
 import dev.diptyk.launcher.wifidrop.LanAddressResolver
@@ -111,6 +112,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        if (activeZone == StudioZone.PC) {
+            val laptop = bottomPresentation?.laptopZoneView
+            if (laptop != null) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { laptop.moveFocus(-1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { laptop.moveFocus(1); return true }
+                    KeyEvent.KEYCODE_BUTTON_A -> { laptop.confirmAction(); return true }
+                    KeyEvent.KEYCODE_BUTTON_B -> { launcherState.selectZone(StudioZone.SHELF); return true }
+                }
+            }
+        }
+
         val shelf = bottomPresentation?.shelfView
         if (shelf != null && activeZone == StudioZone.SHELF) {
             when (keyCode) {
@@ -129,6 +142,23 @@ class MainActivity : AppCompatActivity() {
     private fun onSelectConsole(consoleId: String) {
         consolePreferences.saveActiveConsoleId(consoleId)
         launcherState.selectConsole(consoleId)
+    }
+
+    private fun onLaptopAction(action: LaptopAction) {
+        when (action) {
+            LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
+            LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
+            LaptopAction.RESCAN_LIBRARY -> {
+                bottomPresentation?.laptopZoneView?.setLastTransfer("Rescan de /sdcard/ROMs/…")
+                rescanLibraryAsync()
+            }
+        }
+    }
+
+    private fun launchStandaloneTool(packageName: String) {
+        EmulatorLauncher.launchApp(this, packageName).onFailure { err ->
+            Toast.makeText(this, err.message ?: "Application non installée", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun rescanLibraryAsync() {
@@ -225,6 +255,7 @@ class MainActivity : AppCompatActivity() {
                 launcherState,
                 ::launchGame,
                 ::onSelectConsole,
+                ::onLaptopAction,
             )
             presentation.show()
             bottomPresentation = presentation
