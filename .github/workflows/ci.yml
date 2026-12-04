@@ -21,8 +21,19 @@ jobs:
           python3 .agents/skills/oss-project-blueprint/scripts/backlog.py lint
           bash .agents/skills/oss-project-blueprint/scripts/preflight.sh
 
-      - name: Build & test Android (when Gradle wrapper exists)
+      - name: Set up JDK 17
+        if: hashFiles('gradlew') != ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        if: hashFiles('gradlew') != ''
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build & test Android
         if: hashFiles('gradlew') != ''
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
