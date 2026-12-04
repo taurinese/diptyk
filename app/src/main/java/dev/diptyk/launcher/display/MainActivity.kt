@@ -14,8 +14,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.RomScanner
+import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.StudioZone
+import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.TopStudioView
 import dev.diptyk.launcher.ui.ZoneInputHandler
 import kotlinx.coroutines.CoroutineScope
@@ -32,11 +34,13 @@ class MainActivity : AppCompatActivity() {
     private val romScanner = RomScanner()
 
     private lateinit var displayManager: DisplayManager
+    private lateinit var consolePreferences: ConsolePreferences
     private lateinit var topStudioView: TopStudioView
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
     private var cachedGames: List<GameEntry> = emptyList()
+    private var lastAppliedConsoleId: String? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = attachSecondaryDisplayIfAvailable()
@@ -47,6 +51,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
+
+        consolePreferences = ConsolePreferences(this)
+        launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         topStudioView = TopStudioView(this) { zone ->
@@ -62,6 +69,12 @@ class MainActivity : AppCompatActivity() {
         scope.launch {
             launcherState.uiState.collect { ui ->
                 topStudioView.render(ui.activeConsoleId, ui.activeZone)
+                bottomPresentation?.showZone(ui.activeZone)
+                bottomPresentation?.consoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
+                if (ui.activeConsoleId != lastAppliedConsoleId) {
+                    lastAppliedConsoleId = ui.activeConsoleId
+                    applyFilteredGames(ui.activeConsoleId)
+                }
             }
         }
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -69,7 +82,7 @@ class MainActivity : AppCompatActivity() {
         scope.launch {
             val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
             cachedGames = games
-            bottomPresentation?.shelfView?.setGames(games)
+            syncBottomLibrary()
         }
     }
 
@@ -83,8 +96,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (zoneInputHandler.onKeyDown(keyCode)) return true
+
+        val activeZone = launcherState.uiState.value.activeZone
+        if (activeZone == StudioZone.TV) {
+            val switcher = bottomPresentation?.consoleSwitcherView
+            if (switcher != null) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { switcher.moveFocus(-1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { switcher.moveFocus(1); return true }
+                    KeyEvent.KEYCODE_BUTTON_A -> { switcher.confirmSelection(); return true }
+                    KeyEvent.KEYCODE_BUTTON_B -> { launcherState.selectZone(StudioZone.SHELF); return true }
+                }
+            }
+        }
+
         val shelf = bottomPresentation?.shelfView
-        if (shelf != null && launcherState.uiState.value.activeZone == StudioZone.SHELF) {
+        if (shelf != null && activeZone == StudioZone.SHELF) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
@@ -96,6 +123,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun onSelectConsole(consoleId: String) {
+        consolePreferences.saveActiveConsoleId(consoleId)
+        launcherState.selectConsole(consoleId)
+    }
+
+    private fun syncBottomLibrary() {
+        val counts = cachedGames.groupingBy { it.systemId }.eachCount()
+        bottomPresentation?.consoleSwitcherView?.setGameCounts(counts)
+        applyFilteredGames(launcherState.uiState.value.activeConsoleId)
+    }
+
+    private fun applyFilteredGames(consoleId: String) {
+        val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
+        bottomPresentation?.shelfView?.setGames(filtered)
     }
 
     private fun launchGame(game: GameEntry) {
@@ -117,13 +160,17 @@ class MainActivity : AppCompatActivity() {
         }
         detachSecondaryDisplay()
         runCatching {
-            val presentation = BottomPresentation(this, secondary, launcherState, ::launchGame)
+            val presentation = BottomPresentation(
+                this,
+                secondary,
+                launcherState,
+                ::launchGame,
+                ::onSelectConsole,
+            )
             presentation.show()
-            if (cachedGames.isNotEmpty()) {
-                presentation.shelfView?.setGames(cachedGames)
-            }
             bottomPresentation = presentation
             attachedDisplayId = secondary.displayId
+            syncBottomLibrary()
             launcherState.setSecondaryDisplayConnected(true)
         }.onFailure {
             detachSecondaryDisplay()
