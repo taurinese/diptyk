@@ -7,7 +7,7 @@
 | Epic | Milestone | Progress | Status |
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
-| **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 2/3 | Todo |
+| **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 0/2 | Todo |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 0/2 | Todo |
 
@@ -24,7 +24,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E2-01 — Scan /sdcard/ROMs and cache official boxart](./tickets/E2-01-rom-scanner-and-cover-cache.md) | `P0` | `M` | **Done** | E1-01 | #3 |
 | [E2-02 — Render single-row centered 3D walnut shelf on Display 4](./tickets/E2-02-bottom-3d-single-row-shelf.md) | `P0` | `M` | **Done** | E1-02, E2-01 | #4 |
-| [E2-03 — Launch ROMs directly in the 11 installed emulators](./tickets/E2-03-emulator-intent-launcher.md) | `P0` | `M` | **Todo** | E2-02 | #5 |
+| [E2-03 — Launch ROMs directly in the 11 installed emulators](./tickets/E2-03-emulator-intent-launcher.md) | `P0` | `M` | **Done** | E2-02 | #5 |
 
 ## E3 — Console Switcher & Studio Variants
 

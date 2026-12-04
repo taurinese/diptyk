@@ -6,11 +6,16 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import dev.diptyk.launcher.launch.EmulatorLauncher
+import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.RomScanner
 import dev.diptyk.launcher.state.LauncherState
+import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.TopStudioView
 import dev.diptyk.launcher.ui.ZoneInputHandler
 import kotlinx.coroutines.CoroutineScope
@@ -18,30 +23,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
+    private val romScanner = RomScanner()
 
     private lateinit var displayManager: DisplayManager
     private lateinit var topStudioView: TopStudioView
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
+    private var cachedGames: List<GameEntry> = emptyList()
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {
-            attachSecondaryDisplayIfAvailable()
-        }
-
-        override fun onDisplayRemoved(displayId: Int) {
-            handleDisplayRemoved(displayId)
-        }
-
-        override fun onDisplayChanged(displayId: Int) {
-            // No-op for v0.1
-        }
+        override fun onDisplayAdded(displayId: Int) = attachSecondaryDisplayIfAvailable()
+        override fun onDisplayRemoved(displayId: Int) = handleDisplayRemoved(displayId)
+        override fun onDisplayChanged(displayId: Int) = Unit
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
         }
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         attachSecondaryDisplayIfAvailable()
+        scope.launch {
+            val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
+            cachedGames = games
+            bottomPresentation?.shelfView?.setGames(games)
+        }
     }
 
     override fun onStop() {
@@ -78,7 +83,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (zoneInputHandler.onKeyDown(keyCode)) return true
+        val shelf = bottomPresentation?.shelfView
+        if (shelf != null && launcherState.uiState.value.activeZone == StudioZone.SHELF) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
+                KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
+                KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
+                    shelf.controller.exitInspect(); return true
+                }
+                KeyEvent.KEYCODE_BUTTON_A -> { shelf.launchSelected(); return true }
+            }
+        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun launchGame(game: GameEntry) {
+        bottomPresentation?.shelfView?.onStopRendering()
+        EmulatorLauncher.launch(this, game).onFailure { err ->
+            bottomPresentation?.shelfView?.onStartRendering()
+            Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
+        }
     }
 
     internal fun attachSecondaryDisplayIfAvailable() {
@@ -92,8 +117,11 @@ class MainActivity : AppCompatActivity() {
         }
         detachSecondaryDisplay()
         runCatching {
-            val presentation = BottomPresentation(this, secondary, launcherState)
+            val presentation = BottomPresentation(this, secondary, launcherState, ::launchGame)
             presentation.show()
+            if (cachedGames.isNotEmpty()) {
+                presentation.shelfView?.setGames(cachedGames)
+            }
             bottomPresentation = presentation
             attachedDisplayId = secondary.displayId
             launcherState.setSecondaryDisplayConnected(true)
