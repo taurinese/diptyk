@@ -19,6 +19,7 @@ import dev.diptyk.launcher.library.RomScanner
 import java.io.File
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherState
+import dev.diptyk.launcher.state.LibraryMetadataStore
 import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.LaptopAction
@@ -41,8 +42,11 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var displayManager: DisplayManager
     private lateinit var consolePreferences: ConsolePreferences
+    private lateinit var metadataStore: LibraryMetadataStore
     private lateinit var coverFetcher: CoverFetcher
     private lateinit var topStudioView: TopStudioView
+    private var activeSessionGameId: String? = null
+    private var activeSessionStartMs: Long = 0L
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
@@ -61,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         enableImmersiveFullscreen()
 
         consolePreferences = ConsolePreferences(this)
+        metadataStore = LibraryMetadataStore(this)
         coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
@@ -90,6 +95,18 @@ class MainActivity : AppCompatActivity() {
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         attachSecondaryDisplayIfAvailable()
         rescanLibraryAsync()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val gameId = activeSessionGameId
+        if (gameId != null && activeSessionStartMs > 0L) {
+            val elapsed = System.currentTimeMillis() - activeSessionStartMs
+            metadataStore.addPlaytime(gameId, elapsed)
+            activeSessionGameId = null
+            activeSessionStartMs = 0L
+            bottomPresentation?.shelfView?.refreshMetadata()
+        }
     }
 
     override fun onStop() {
@@ -136,6 +153,9 @@ class MainActivity : AppCompatActivity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
+                KeyEvent.KEYCODE_BUTTON_L2 -> { shelf.cycleFilter(-1); return true }
+                KeyEvent.KEYCODE_BUTTON_R2 -> { shelf.cycleFilter(1); return true }
+                KeyEvent.KEYCODE_BUTTON_X -> { shelf.toggleSelectedFavorite(); return true }
                 KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
                     shelf.controller.exitInspect(); return true
@@ -244,7 +264,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchGame(game: GameEntry) {
         bottomPresentation?.shelfView?.onStopRendering()
-        EmulatorLauncher.launch(this, game).onFailure { err ->
+        EmulatorLauncher.launch(this, game).onSuccess {
+            val now = System.currentTimeMillis()
+            metadataStore.recordLaunch(game.id, now)
+            activeSessionGameId = game.id
+            activeSessionStartMs = now
+        }.onFailure { err ->
             bottomPresentation?.shelfView?.onStartRendering()
             Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
         }
@@ -268,6 +293,7 @@ class MainActivity : AppCompatActivity() {
                 ::launchGame,
                 ::onSelectConsole,
                 ::onLaptopAction,
+                metadataStore,
             )
             presentation.show()
             bottomPresentation = presentation
