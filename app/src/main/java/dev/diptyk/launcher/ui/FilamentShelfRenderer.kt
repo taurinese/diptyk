@@ -59,6 +59,7 @@ class FilamentShelfRenderer(
 
     private var shelfAsset: FilamentAsset? = null
     private val caseAssets = mutableListOf<FilamentAsset>()
+    private val caseGameIds = mutableListOf<String>()
     private val coverTextures = mutableListOf<Texture>()
     private val lightEntities = mutableListOf<Int>()
 
@@ -191,6 +192,7 @@ class FilamentShelfRenderer(
             loader.destroyAsset(asset)
         }
         caseAssets.clear()
+        caseGameIds.clear()
         coverTextures.forEach { eng.destroyTexture(it) }
         coverTextures.clear()
 
@@ -200,16 +202,31 @@ class FilamentShelfRenderer(
                 ?: return@forEach
             val asset = loader.createAsset(ByteBuffer.wrap(bytes)) ?: return@forEach
             res.loadResources(asset)
-            applyCoverTextureIfCached(eng, asset, game)
+            applyCoverTexture(eng, asset, game)
             asset.releaseSourceData()
             sc.addEntities(asset.entities)
             caseAssets.add(asset)
+            caseGameIds.add(game.id)
         }
     }
 
-    private fun applyCoverTextureIfCached(eng: Engine, asset: FilamentAsset, game: GameEntry) {
-        val file = coverCache.resolveCover(game) ?: return
-        val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return
+    /**
+     * Live-updates the cover texture of a visible 3D game case without rebuilding the Filament engine.
+     */
+    fun refreshCover(game: GameEntry) {
+        val eng = engine ?: return
+        val idx = caseGameIds.indexOf(game.id)
+        if (idx < 0 || idx >= caseAssets.size) return
+        applyCoverTexture(eng, caseAssets[idx], game)
+    }
+
+    private fun applyCoverTexture(eng: Engine, asset: FilamentAsset, game: GameEntry) {
+        val file = coverCache.resolveLocalOnly(game)
+        val bmp = if (file != null) {
+            BitmapFactory.decodeFile(file.absolutePath) ?: FallbackCoverGenerator.generate(game)
+        } else {
+            FallbackCoverGenerator.generate(game)
+        }
         val tex = Texture.Builder()
             .width(bmp.width)
             .height(bmp.height)

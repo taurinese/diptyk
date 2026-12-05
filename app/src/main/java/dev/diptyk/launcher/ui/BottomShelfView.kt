@@ -3,6 +3,7 @@ package dev.diptyk.launcher.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -13,20 +14,28 @@ import android.widget.TextView
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.state.LibraryMetadataStore
 import kotlin.math.hypot
 
 /**
  * Full-bleed Display 4 (1240x1080) view hosting the Google Filament 3D walnut shelf.
- * Zero top labels; whisper-quiet bottom title + hardware prompts only.
+ * Whisper-quiet top filter pills (All / Favorites / Recents) and bottom metadata + playtime HUD.
  */
 @SuppressLint("ViewConstructor")
 class BottomShelfView(
     context: Context,
     coverCache: CoverCache,
     private val onLaunchGame: (GameEntry) -> Unit,
+    private val metadataStore: LibraryMetadataStore? = null,
 ) : FrameLayout(context) {
 
     val controller = ShelfController()
+
+    var filterMode: ShelfFilterMode = ShelfFilterMode.ALL
+        private set
+
+    private var allConsoleGames: List<GameEntry> = emptyList()
+    private val filterTabs = mutableMapOf<ShelfFilterMode, TextView>()
 
     private val surfaceView = SurfaceView(context).apply {
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -47,7 +56,7 @@ class BottomShelfView(
     private val inspectPrompt = TextView(context).apply {
         setTextColor(Color.parseColor("#CCFFFFFF"))
         textSize = 11f
-        text = "Y Inspecter   ·   A Jouer"
+        text = "X Favori   ·   Y Inspecter   ·   A Jouer"
     }
 
     private var downX = 0f
@@ -59,6 +68,38 @@ class BottomShelfView(
     init {
         setBackgroundColor(Color.parseColor("#06070A"))
         addView(surfaceView)
+
+        // Whisper-quiet top filter pill bar (TOUS · FAVORIS · RÉCENTS)
+        val topBg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#CC06070A"), Color.TRANSPARENT),
+        )
+        val filterBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = topBg
+            setPadding(24, 20, 24, 28)
+        }
+        ShelfFilterMode.entries.forEach { mode ->
+            val tab = TextView(context).apply {
+                text = mode.label
+                textSize = 10f
+                letterSpacing = 0.18f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(22, 8, 22, 8)
+                setOnClickListener { setFilterMode(mode) }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = 6
+                marginEnd = 6
+            }
+            filterTabs[mode] = tab
+            filterBar.addView(tab, lp)
+        }
+        addView(filterBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
         val footerBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
@@ -81,6 +122,7 @@ class BottomShelfView(
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
         setOnTouchListener { _, e -> handleTouch(e) }
+        refreshFilterTabs()
     }
 
     private fun handleTouch(e: MotionEvent): Boolean {
@@ -123,9 +165,44 @@ class BottomShelfView(
     }
 
     fun setGames(games: List<GameEntry>) {
-        controller.setGames(games)
-        filamentRenderer.rebuildCases(games)
-        refreshFooter()
+        allConsoleGames = games
+        applyFilterAndRebuild()
+    }
+
+    fun setFilterMode(mode: ShelfFilterMode) {
+        if (filterMode == mode) return
+        filterMode = mode
+        refreshFilterTabs()
+        applyFilterAndRebuild()
+    }
+
+    fun cycleFilter(delta: Int) {
+        val modes = ShelfFilterMode.entries
+        val next = modes[Math.floorMod(filterMode.ordinal + delta, modes.size)]
+        setFilterMode(next)
+    }
+
+    fun toggleSelectedFavorite() {
+        val store = metadataStore ?: return
+        val game = controller.selectedGame ?: return
+        store.toggleFavorite(game.id)
+        if (filterMode == ShelfFilterMode.FAVORITES) {
+            applyFilterAndRebuild()
+        } else {
+            refreshFooter()
+        }
+    }
+
+    fun refreshCover(game: GameEntry) {
+        filamentRenderer.refreshCover(game)
+    }
+
+    fun refreshMetadata() {
+        if (filterMode == ShelfFilterMode.RECENTS) {
+            applyFilterAndRebuild()
+        } else {
+            refreshFooter()
+        }
     }
 
     fun step(delta: Int) {
@@ -157,17 +234,56 @@ class BottomShelfView(
         filamentRenderer.destroy()
     }
 
+    private fun applyFilterAndRebuild() {
+        val visible = ShelfFilter.apply(allConsoleGames, filterMode, metadataStore)
+        controller.setGames(visible)
+        filamentRenderer.rebuildCases(visible)
+        refreshFooter()
+    }
+
+    private fun refreshFilterTabs() {
+        filterTabs.forEach { (mode, tab) ->
+            val selected = mode == filterMode
+            tab.setTextColor(
+                if (selected) Color.parseColor("#FAFAFA") else Color.parseColor("#55FFFFFF"),
+            )
+            tab.background = GradientDrawable().apply {
+                cornerRadius = 999f
+                setColor(if (selected) Color.parseColor("#20FFFFFF") else Color.TRANSPARENT)
+                if (selected) setStroke(1, Color.parseColor("#38FFFFFF"))
+            }
+        }
+    }
+
     private fun refreshFooter() {
         val game = controller.selectedGame
         if (game == null) {
-            titleView.text = "Aucun jeu détecté"
-            subtitleView.text = "Dépose tes ROMs dans /sdcard/ROMs/ via Drop Wi-Fi"
-            inspectPrompt.text = ""
+            titleView.text = when (filterMode) {
+                ShelfFilterMode.FAVORITES -> "Aucun favori sur ce système"
+                ShelfFilterMode.RECENTS -> "Aucun jeu récent sur ce système"
+                ShelfFilterMode.ALL -> "Aucun jeu détecté"
+            }
+            subtitleView.text = when (filterMode) {
+                ShelfFilterMode.FAVORITES -> "Appuie sur X dans TOUS pour ajouter un favori"
+                ShelfFilterMode.RECENTS -> "Lance un jeu avec A pour le voir ici"
+                ShelfFilterMode.ALL -> "Dépose tes ROMs dans /sdcard/ROMs/ via Drop Wi-Fi"
+            }
+            inspectPrompt.text = "L2/R2 Filtre"
             return
         }
         val spec = SystemRegistry.specFor(game.systemId)
-        titleView.text = game.title
-        subtitleView.text = "${spec.displayName} · ${spec.emulatorLabel}"
-        inspectPrompt.text = if (controller.isInspecting) "B Ranger   ·   A Jouer" else "Y Inspecter   ·   A Jouer"
+        val isFav = metadataStore?.isFavorite(game.id) == true
+        val playtime = metadataStore?.playtimeMs(game.id)?.let(LibraryMetadataStore::formatPlaytime).orEmpty()
+
+        titleView.text = if (isFav) "★ ${game.title}" else game.title
+        subtitleView.text = buildString {
+            append(spec.displayName).append(" · ").append(spec.emulatorLabel)
+            if (playtime.isNotEmpty()) append(" · ").append(playtime)
+        }
+        inspectPrompt.text = if (controller.isInspecting) {
+            "B Ranger   ·   A Jouer"
+        } else {
+            "X Favori   ·   Y Inspecter   ·   A Jouer"
+        }
     }
 }

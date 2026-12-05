@@ -14,29 +14,45 @@ class CoverCache(
     private val downloader: CoverDownloader = HttpCoverDownloader,
 ) {
 
-    fun resolveCover(game: GameEntry): File? {
+    /**
+     * Checks local sidecar images and the on-disk cover cache without any network I/O.
+     */
+    fun resolveLocalOnly(game: GameEntry): File? {
         findLocalSidecar(game)?.let { return it }
+        val cached = cachedFileFor(game)
+        return if (cached.exists() && cached.length() > 0L) cached else null
+    }
 
-        val targetDir = File(cacheRoot, game.systemId.folderName)
-        val safeKey = sanitizeKey(game.rawFileName)
-        val cached = File(targetDir, "$safeKey.png")
-        if (cached.exists() && cached.length() > 0L) {
-            return cached
-        }
+    fun resolveCover(game: GameEntry): File? =
+        resolveWithCandidates(game, listOf(game.rawFileName))
+
+    fun resolveWithCandidates(game: GameEntry, candidates: List<String>): File? {
+        resolveLocalOnly(game)?.let { return it }
 
         val repo = SystemRegistry.specFor(game.systemId).libretroThumbRepo ?: return null
-        val url = buildLibretroUrl(repo, game.rawFileName)
-        val bytes = runCatching { downloader.download(url) }.getOrNull() ?: return null
-        if (bytes.isEmpty()) return null
+        val targetDir = File(cacheRoot, game.systemId.folderName)
+        val cached = cachedFileFor(game)
 
-        targetDir.mkdirs()
-        val tmpFile = File(targetDir, "$safeKey.tmp")
-        tmpFile.writeBytes(bytes)
-        if (!tmpFile.renameTo(cached)) {
-            cached.writeBytes(bytes)
-            tmpFile.delete()
+        for (candidate in candidates) {
+            val url = buildLibretroUrl(repo, candidate)
+            val bytes = runCatching { downloader.download(url) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                targetDir.mkdirs()
+                val tmpFile = File(targetDir, "${sanitizeKey(game.rawFileName)}.tmp")
+                tmpFile.writeBytes(bytes)
+                if (!tmpFile.renameTo(cached)) {
+                    cached.writeBytes(bytes)
+                    tmpFile.delete()
+                }
+                return cached
+            }
         }
-        return cached
+        return null
+    }
+
+    private fun cachedFileFor(game: GameEntry): File {
+        val targetDir = File(cacheRoot, game.systemId.folderName)
+        return File(targetDir, "${sanitizeKey(game.rawFileName)}.png")
     }
 
     private fun findLocalSidecar(game: GameEntry): File? {
@@ -63,9 +79,9 @@ class CoverCache(
 object HttpCoverDownloader : CoverDownloader {
     override fun download(url: String): ByteArray? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8_000
-            readTimeout = 10_000
-            setRequestProperty("User-Agent", "diptyk/0.1")
+            connectTimeout = 4_000
+            readTimeout = 6_000
+            setRequestProperty("User-Agent", "diptyk/0.3")
         }
         return try {
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
