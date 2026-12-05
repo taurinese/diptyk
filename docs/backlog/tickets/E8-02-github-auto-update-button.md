@@ -6,7 +6,7 @@ milestone: v0.3.0
 priority: P2
 size: S
 type: feature
-status: Todo
+status: Done
 depends_on: [E8-01]
 implements: [FR-009]
 ---
