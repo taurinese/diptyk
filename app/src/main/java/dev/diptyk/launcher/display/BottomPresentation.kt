@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.state.LauncherState
+import dev.diptyk.launcher.state.LibraryMetadataStore
 import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
@@ -23,6 +24,7 @@ class BottomPresentation(
     private val onLaunchGame: (GameEntry) -> Unit = {},
     private val onSelectConsole: (String) -> Unit = {},
     private val onLaptopAction: (LaptopAction) -> Unit = {},
+    private val metadataStore: LibraryMetadataStore? = null,
 ) : Presentation(outerContext, display) {
 
     var shelfView: BottomShelfView? = null
@@ -40,7 +42,7 @@ class BottomPresentation(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val cacheDir = File(context.cacheDir, "covers")
-        val shelf = BottomShelfView(context, CoverCache(cacheDir), onLaunchGame)
+        val shelf = BottomShelfView(context, CoverCache(cacheDir), onLaunchGame, metadataStore)
         val switcher = ConsoleSwitcherView(context, onSelectConsole).apply {
             setActiveConsoleId(launcherState.uiState.value.activeConsoleId)
             visibility = View.GONE

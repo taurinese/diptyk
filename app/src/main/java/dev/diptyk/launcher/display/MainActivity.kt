@@ -1,10 +1,12 @@
 package dev.diptyk.launcher.display
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -12,11 +14,18 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.diptyk.launcher.launch.EmulatorLauncher
+import dev.diptyk.launcher.library.CoverCache
+import dev.diptyk.launcher.library.CoverFetcher
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.RomScanner
+import java.io.File
 import dev.diptyk.launcher.state.ConsolePreferences
+import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LauncherState
+import dev.diptyk.launcher.state.LibraryMetadataStore
 import dev.diptyk.launcher.state.StudioZone
+import dev.diptyk.launcher.update.AppUpdateChecker
+import dev.diptyk.launcher.update.UpdateCheckResult
 import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.TopStudioView
@@ -38,7 +47,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var displayManager: DisplayManager
     private lateinit var consolePreferences: ConsolePreferences
+    private lateinit var launcherSettings: LauncherSettings
+    private lateinit var metadataStore: LibraryMetadataStore
+    private lateinit var coverFetcher: CoverFetcher
+    private val updateChecker = AppUpdateChecker()
     private lateinit var topStudioView: TopStudioView
+    private var activeSessionGameId: String? = null
+    private var activeSessionStartMs: Long = 0L
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
@@ -57,6 +72,9 @@ class MainActivity : AppCompatActivity() {
         enableImmersiveFullscreen()
 
         consolePreferences = ConsolePreferences(this)
+        launcherSettings = LauncherSettings(this)
+        metadataStore = LibraryMetadataStore(this)
+        coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -87,6 +105,18 @@ class MainActivity : AppCompatActivity() {
         rescanLibraryAsync()
     }
 
+    override fun onResume() {
+        super.onResume()
+        val gameId = activeSessionGameId
+        if (gameId != null && activeSessionStartMs > 0L) {
+            val elapsed = System.currentTimeMillis() - activeSessionStartMs
+            metadataStore.addPlaytime(gameId, elapsed)
+            activeSessionGameId = null
+            activeSessionStartMs = 0L
+            bottomPresentation?.shelfView?.refreshMetadata()
+        }
+    }
+
     override fun onStop() {
         stopWifiDropServer()
         uiScope?.cancel()
@@ -97,6 +127,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (launcherState.uiState.value.activeZone != StudioZone.SHELF) {
+                launcherState.selectZone(StudioZone.SHELF)
+            }
+            return true
+        }
         if (zoneInputHandler.onKeyDown(keyCode)) return true
 
         val activeZone = launcherState.uiState.value.activeZone
@@ -131,6 +167,9 @@ class MainActivity : AppCompatActivity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
+                KeyEvent.KEYCODE_BUTTON_L2 -> { shelf.cycleFilter(-1); return true }
+                KeyEvent.KEYCODE_BUTTON_R2 -> { shelf.cycleFilter(1); return true }
+                KeyEvent.KEYCODE_BUTTON_X -> { shelf.toggleSelectedFavorite(); return true }
                 KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
                     shelf.controller.exitInspect(); return true
@@ -154,6 +193,57 @@ class MainActivity : AppCompatActivity() {
                 bottomPresentation?.laptopZoneView?.setLastTransfer("Rescan de /sdcard/ROMs/…")
                 rescanLibraryAsync()
             }
+            LaptopAction.HOME_LAUNCHER -> {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    Toast.makeText(this, "Impossible d'ouvrir les paramètres Accueil", Toast.LENGTH_SHORT).show()
+                }
+            }
+            LaptopAction.SWAP_SCREENS -> {
+                val swapped = launcherSettings.toggleSwapScreens()
+                bottomPresentation?.laptopZoneView?.setSwapScreensState(swapped)
+                val msg = if (swapped) "Inversion Haut ↔ Bas activée" else "Inversion Haut ↔ Bas désactivée"
+                bottomPresentation?.laptopZoneView?.setLastTransfer(msg)
+            }
+            LaptopAction.AUTO_UPDATE -> checkAndInstallUpdateAsync()
+        }
+    }
+
+    private fun checkAndInstallUpdateAsync() {
+        val currentVersion = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+        }.getOrDefault("0.0.0")
+        bottomPresentation?.laptopZoneView?.setLastTransfer("Vérification des mises à jour (v$currentVersion)…")
+
+        uiScope?.launch {
+            val result = withContext(Dispatchers.IO) { updateChecker.checkForUpdate(currentVersion) }
+            when (result) {
+                is UpdateCheckResult.NoReleasePublished -> {
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Aucune release publiée pour l'instant (v$currentVersion)")
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Déjà à jour (v${result.currentVersion})")
+                }
+                is UpdateCheckResult.Error -> {
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur mise à jour : ${result.message}")
+                }
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val apkUrl = result.release.apkDownloadUrl ?: return@launch
+                    bottomPresentation?.laptopZoneView?.setLastTransfer("Téléchargement de ${result.release.tagName}…")
+                    val dest = File(File(cacheDir, "updates"), "diptyk-${result.release.tagName}.apk")
+                    val downloaded = withContext(Dispatchers.IO) { updateChecker.downloadApk(apkUrl, dest) }
+                    downloaded.onSuccess { apkFile ->
+                        bottomPresentation?.laptopZoneView?.setLastTransfer("Installation de ${result.release.tagName}…")
+                        runCatching { startActivity(AppUpdateChecker.buildInstallIntent(this@MainActivity, apkFile)) }
+                            .onFailure { err ->
+                                bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur installeur : ${err.message}")
+                            }
+                    }.onFailure { err ->
+                        bottomPresentation?.laptopZoneView?.setLastTransfer("Téléchargement échoué : ${err.message}")
+                    }
+                }
+            }
         }
     }
 
@@ -168,6 +258,11 @@ class MainActivity : AppCompatActivity() {
             val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
             cachedGames = games
             syncBottomLibrary()
+            coverFetcher.fetchMissingCovers(games) { game, _ ->
+                runOnUiThread {
+                    bottomPresentation?.shelfView?.refreshCover(game)
+                }
+            }
         }
     }
 
@@ -234,7 +329,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchGame(game: GameEntry) {
         bottomPresentation?.shelfView?.onStopRendering()
-        EmulatorLauncher.launch(this, game).onFailure { err ->
+        EmulatorLauncher.launch(this, game).onSuccess {
+            val now = System.currentTimeMillis()
+            metadataStore.recordLaunch(game.id, now)
+            activeSessionGameId = game.id
+            activeSessionStartMs = now
+        }.onFailure { err ->
             bottomPresentation?.shelfView?.onStartRendering()
             Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
         }
@@ -258,8 +358,10 @@ class MainActivity : AppCompatActivity() {
                 ::launchGame,
                 ::onSelectConsole,
                 ::onLaptopAction,
+                metadataStore,
             )
             presentation.show()
+            presentation.laptopZoneView?.setSwapScreensState(launcherSettings.swapScreens)
             bottomPresentation = presentation
             attachedDisplayId = secondary.displayId
             syncBottomLibrary()
