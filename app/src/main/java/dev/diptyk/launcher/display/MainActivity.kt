@@ -12,8 +12,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.diptyk.launcher.launch.EmulatorLauncher
+import dev.diptyk.launcher.library.CoverCache
+import dev.diptyk.launcher.library.CoverFetcher
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.RomScanner
+import java.io.File
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.StudioZone
@@ -38,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var displayManager: DisplayManager
     private lateinit var consolePreferences: ConsolePreferences
+    private lateinit var coverFetcher: CoverFetcher
     private lateinit var topStudioView: TopStudioView
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
@@ -57,6 +61,7 @@ class MainActivity : AppCompatActivity() {
         enableImmersiveFullscreen()
 
         consolePreferences = ConsolePreferences(this)
+        coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -168,6 +173,11 @@ class MainActivity : AppCompatActivity() {
             val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
             cachedGames = games
             syncBottomLibrary()
+            coverFetcher.fetchMissingCovers(games) { game, _ ->
+                runOnUiThread {
+                    bottomPresentation?.shelfView?.refreshCover(game)
+                }
+            }
         }
     }
 

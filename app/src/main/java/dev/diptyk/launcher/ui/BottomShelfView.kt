@@ -128,6 +128,10 @@ class BottomShelfView(
         refreshFooter()
     }
 
+    fun refreshCover(game: GameEntry) {
+        filamentRenderer.refreshCover(game)
+    }
+
     fun step(delta: Int) {
         controller.step(delta)
         refreshFooter()
