@@ -11,6 +11,9 @@
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
 | **E5 — Brand-Grouped 3D Console Carousel** | `v0.2.0` | 2/2 | Done |
+| **E6 — Smart Boxart & Live Cover Pipeline** | `v0.3.0` | 0/2 | Todo |
+| **E7 — Favorites, Recents & Playtime** | `v0.3.0` | 0/2 | Todo |
+| **E8 — Home Launcher, Screen Swap & Auto-Update** | `v0.3.0` | 0/2 | Todo |
 
 ## E1 — Dual-Screen Walking Skeleton
 
@@ -47,3 +50,24 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E5-01 — Dedicated 3D console .glb models & Cycles studio renders for all 18 systems](./tickets/E5-01-per-console-3d-models-and-studio-renders.md) | `P1` | `M` | **Done** | E3-02 | — |
 | [E5-02 — Brand-grouped 3D console carousel on Display 4 (Google Filament)](./tickets/E5-02-brand-grouped-3d-console-carousel.md) | `P1` | `M` | **Done** | E3-01, E5-01 | — |
+
+## E6 — Smart Boxart & Live Cover Pipeline
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E6-01 — Fuzzy ROM title matching & async Libretro boxart fetcher](./tickets/E6-01-fuzzy-cover-fetcher.md) | `P1` | `M` | **Todo** | E2-01 | — |
+| [E6-02 — Live Filament cover texture refresh & minimalist procedural fallback art](./tickets/E6-02-live-cover-refresh-and-fallback-art.md) | `P1` | `S` | **Todo** | E6-01, E2-02 | — |
+
+## E7 — Favorites, Recents & Playtime
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E7-01 — Persist favorites, recently played, and play-time per game](./tickets/E7-01-library-metadata-store.md) | `P1` | `S` | **Todo** | E2-01 | — |
+| [E7-02 — Shelf filter tabs (All / Favorites / Recents), favorite toggle & playtime HUD](./tickets/E7-02-shelf-filters-and-playtime-hud.md) | `P1` | `S` | **Todo** | E7-01, E2-02 | — |
+
+## E8 — Home Launcher, Screen Swap & Auto-Update
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E8-01 — Default Home launcher support (CATEGORY_HOME) & Top/Bottom screen swap setting](./tickets/E8-01-home-launcher-and-screen-swap.md) | `P1` | `S` | **Todo** | E4-02 | — |
+| [E8-02 — In-app GitHub Releases Auto-Update button in Laptop zone settings](./tickets/E8-02-github-auto-update-button.md) | `P2` | `S` | **Todo** | E8-01 | — |
