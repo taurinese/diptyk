@@ -426,7 +426,7 @@ class WifiDropServer(
                 h1{font-size:18px;letter-spacing:.14em;margin:0 0 6px;font-weight:500}
                 p{color:#8a90a0;font-size:13px;margin:0 0 18px}
                 select{width:100%;margin-bottom:14px;padding:10px 12px;border-radius:10px;border:1px solid #262a35;background:#12151f;color:#fafafa}
-                .dropzone{border:1.5px dashed #33394a;border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;transition:.15s;background:#090b10;margin-bottom:14px}
+                .dropzone{display:block;width:100%;box-sizing:border-box;border:1.5px dashed #33394a;border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;transition:.15s;background:#090b10;margin-bottom:14px}
                 .dropzone.over{border-color:#7ce8a4;background:#0f1714}
                 .dropzone strong{display:block;font-size:14px;margin-bottom:4px}
                 .dropzone span{font-size:12px;color:#7e8596}

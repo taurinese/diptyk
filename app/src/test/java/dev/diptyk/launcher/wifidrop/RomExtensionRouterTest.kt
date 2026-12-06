@@ -104,6 +104,7 @@ class RomExtensionRouterTest {
             assertTrue(html.contains("dip/tyk"))
             assertTrue(html.contains("multiple"))
             assertTrue(html.contains("dropzone"))
+            assertTrue(html.contains(".dropzone{display:block"))
             getConn.disconnect()
 
             // 2. POST /upload with .rvz streams directly to ROMs/gc/
