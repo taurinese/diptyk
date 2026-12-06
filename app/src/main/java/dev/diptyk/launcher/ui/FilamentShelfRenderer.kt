@@ -244,6 +244,8 @@ class FilamentShelfRenderer(
         )
         asset.instance.materialInstances.forEach { mi ->
             if (mi.name.contains("CoverArtwork", ignoreCase = true)) {
+                runCatching { mi.setParameter("baseColorIndex", 0) }
+                runCatching { mi.setParameter("baseColorFactor", 1.0f, 1.0f, 1.0f, 1.0f) }
                 runCatching { mi.setParameter("baseColorMap", tex, sampler) }
             }
         }
@@ -267,12 +269,14 @@ class FilamentShelfRenderer(
         val v = view ?: return
 
         currentCamX += (controller.targetCameraX - currentCamX) * 0.14f
-        val targetZ = if (controller.isInspecting) 0.56f else 0.62f
+        val targetZ = if (controller.isInspecting) 0.56f else 0.63f
         currentCamZ += (targetZ - currentCamZ) * 0.14f
 
+        // Slightly lower lookAt Y so the 3D boxart sits higher in the frame,
+        // leaving clean space directly underneath for the centered game title.
         camera?.lookAt(
-            currentCamX.toDouble(), 0.135, currentCamZ.toDouble(),
-            currentCamX.toDouble(), 0.105, 0.0,
+            currentCamX.toDouble(), 0.112, currentCamZ.toDouble(),
+            currentCamX.toDouble(), 0.072, 0.0,
             0.0, 1.0, 0.0,
         )
 

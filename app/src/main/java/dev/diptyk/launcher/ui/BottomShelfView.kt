@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -19,7 +20,8 @@ import kotlin.math.hypot
 
 /**
  * Full-bleed Display 4 (1240x1080) view hosting the Google Filament 3D walnut shelf.
- * Whisper-quiet top filter pills (All / Favorites / Recents) and bottom metadata + playtime HUD.
+ * Whisper-quiet top filter pills (All / Favorites / Recents), icon-only rescan button,
+ * centered game title directly below the 3D boxart, and bottom console/emulator + button prompt bar.
  */
 @SuppressLint("ViewConstructor")
 class BottomShelfView(
@@ -27,6 +29,7 @@ class BottomShelfView(
     coverCache: CoverCache,
     private val onLaunchGame: (GameEntry) -> Unit,
     private val metadataStore: LibraryMetadataStore? = null,
+    private val onRescanLibrary: () -> Unit = {},
 ) : FrameLayout(context) {
 
     val controller = ShelfController()
@@ -45,18 +48,41 @@ class BottomShelfView(
 
     private val titleView = TextView(context).apply {
         setTextColor(Color.parseColor("#FAFAFA"))
-        textSize = 15f
+        textSize = 18f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setShadowLayer(10f, 0f, 2f, Color.parseColor("#CC000000"))
     }
 
     private val subtitleView = TextView(context).apply {
-        setTextColor(Color.parseColor("#8AFFFFFF"))
-        textSize = 11f
+        setTextColor(Color.parseColor("#99FFFFFF"))
+        textSize = 12f
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
     }
 
-    private val inspectPrompt = TextView(context).apply {
-        setTextColor(Color.parseColor("#CCFFFFFF"))
-        textSize = 11f
-        text = "X Favori   ·   Y Inspecter   ·   A Jouer"
+    private val promptRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private val refreshButton = TextView(context).apply {
+        text = "↻"
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#E6FAFAFA"))
+        contentDescription = "Actualiser la bibliothèque"
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1AFFFFFF"))
+            setStroke(1, Color.parseColor("#33FFFFFF"))
+        }
+        setOnClickListener {
+            animate().rotationBy(360f).setDuration(420L).start()
+            onRescanLibrary()
+        }
     }
 
     private var downX = 0f
@@ -101,25 +127,39 @@ class BottomShelfView(
         }
         addView(filterBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
+        // Discrete icon-only library refresh button in the top-right corner
+        val refreshLp = LayoutParams(44, 44, Gravity.TOP or Gravity.END).apply {
+            topMargin = 16
+            marginEnd = 22
+        }
+        addView(refreshButton, refreshLp)
+
+        // Bottom black bar: console · emulator (+ playtime) on left, console-styled prompts on right
         val footerBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.TRANSPARENT, Color.parseColor("#DD06070A")),
+            intArrayOf(Color.TRANSPARENT, Color.parseColor("#E606070A")),
         )
         val footer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM or Gravity.CENTER_VERTICAL
             background = footerBg
-            setPadding(36, 48, 36, 26)
+            setPadding(36, 40, 36, 24)
         }
-        val metaCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(titleView)
-            addView(subtitleView)
-        }
-        footer.addView(metaCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        footer.addView(inspectPrompt, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-
+        footer.addView(subtitleView, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        footer.addView(promptRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
+        // Centered game title positioned directly underneath the lifted 3D boxart
+        val titleLp = LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            bottomMargin = 82
+            marginStart = 48
+            marginEnd = 48
+        }
+        addView(titleView, titleLp)
 
         setOnTouchListener { _, e -> handleTouch(e) }
         refreshFilterTabs()
@@ -215,6 +255,11 @@ class BottomShelfView(
         refreshFooter()
     }
 
+    fun exitInspect() {
+        controller.exitInspect()
+        refreshFooter()
+    }
+
     fun launchSelected() {
         controller.selectedGame?.let(onLaunchGame)
     }
@@ -264,11 +309,11 @@ class BottomShelfView(
                 ShelfFilterMode.ALL -> "Aucun jeu détecté"
             }
             subtitleView.text = when (filterMode) {
-                ShelfFilterMode.FAVORITES -> "Appuie sur X dans TOUS pour ajouter un favori"
-                ShelfFilterMode.RECENTS -> "Lance un jeu avec A pour le voir ici"
+                ShelfFilterMode.FAVORITES -> "Ajoute un favori depuis l'onglet TOUS"
+                ShelfFilterMode.RECENTS -> "Lance un jeu pour le voir apparaître ici"
                 ShelfFilterMode.ALL -> "Dépose tes ROMs dans /sdcard/ROMs/ via Drop Wi-Fi"
             }
-            inspectPrompt.text = "L2/R2 Filtre"
+            renderPromptItems(listOf(ButtonGlyph("L2/R2", 0xFFFAFAFA.toInt()) to "Filtre"))
             return
         }
         val spec = SystemRegistry.specFor(game.systemId)
@@ -280,10 +325,58 @@ class BottomShelfView(
             append(spec.displayName).append(" · ").append(spec.emulatorLabel)
             if (playtime.isNotEmpty()) append(" · ").append(playtime)
         }
-        inspectPrompt.text = if (controller.isInspecting) {
-            "B Ranger   ·   A Jouer"
+
+        val glyphs = ButtonGlyphs.forSystem(game.systemId)
+        val prompts = if (controller.isInspecting) {
+            listOf(
+                glyphs.back to "Ranger",
+                glyphs.play to "Jouer",
+            )
         } else {
-            "X Favori   ·   Y Inspecter   ·   A Jouer"
+            listOf(
+                glyphs.favorite to "Favori",
+                glyphs.inspect to "Inspecter",
+                glyphs.play to "Jouer",
+            )
+        }
+        renderPromptItems(prompts)
+    }
+
+    private fun renderPromptItems(items: List<Pair<ButtonGlyph, String>>) {
+        promptRow.removeAllViews()
+        items.forEachIndexed { index, (glyph, label) ->
+            val isPill = glyph.symbol.length > 1
+            val badge = TextView(context).apply {
+                text = glyph.symbol
+                textSize = if (isPill) 9f else 10.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(glyph.accentHex)
+                gravity = Gravity.CENTER
+                if (isPill) setPadding(10, 3, 10, 3)
+                background = GradientDrawable().apply {
+                    if (isPill) {
+                        cornerRadius = 999f
+                    } else {
+                        shape = GradientDrawable.OVAL
+                    }
+                    setColor(Color.parseColor("#18FFFFFF"))
+                    setStroke(1, (glyph.accentHex and 0x00FFFFFF) or 0x66000000)
+                }
+            }
+            val badgeLp = LinearLayout.LayoutParams(
+                if (isPill) LinearLayout.LayoutParams.WRAP_CONTENT else 24,
+                24,
+            ).apply {
+                marginStart = if (index == 0) 0 else 18
+                marginEnd = 7
+            }
+            val textView = TextView(context).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.parseColor("#CCFFFFFF"))
+            }
+            promptRow.addView(badge, badgeLp)
+            promptRow.addView(textView)
         }
     }
 }

@@ -172,7 +172,7 @@ class MainActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_BUTTON_X -> { shelf.toggleSelectedFavorite(); return true }
                 KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
-                    shelf.controller.exitInspect(); return true
+                    shelf.exitInspect(); return true
                 }
                 KeyEvent.KEYCODE_BUTTON_A -> { shelf.launchSelected(); return true }
             }
@@ -359,6 +359,7 @@ class MainActivity : AppCompatActivity() {
                 ::onSelectConsole,
                 ::onLaptopAction,
                 metadataStore,
+                ::rescanLibraryAsync,
             )
             presentation.show()
             presentation.laptopZoneView?.setSwapScreensState(launcherSettings.swapScreens)

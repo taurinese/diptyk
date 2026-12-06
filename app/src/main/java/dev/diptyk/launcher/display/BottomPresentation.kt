@@ -25,6 +25,7 @@ class BottomPresentation(
     private val onSelectConsole: (String) -> Unit = {},
     private val onLaptopAction: (LaptopAction) -> Unit = {},
     private val metadataStore: LibraryMetadataStore? = null,
+    private val onRescanLibrary: () -> Unit = {},
 ) : Presentation(outerContext, display) {
 
     var shelfView: BottomShelfView? = null
@@ -42,7 +43,13 @@ class BottomPresentation(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val cacheDir = File(context.cacheDir, "covers")
-        val shelf = BottomShelfView(context, CoverCache(cacheDir), onLaunchGame, metadataStore)
+        val shelf = BottomShelfView(
+            context,
+            CoverCache(cacheDir),
+            onLaunchGame,
+            metadataStore,
+            onRescanLibrary,
+        )
         val switcher = ConsoleSwitcherView(context, onSelectConsole).apply {
             setActiveConsoleId(launcherState.uiState.value.activeConsoleId)
             visibility = View.GONE

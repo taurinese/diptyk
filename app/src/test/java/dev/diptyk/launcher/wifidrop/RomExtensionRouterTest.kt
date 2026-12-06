@@ -103,7 +103,9 @@ class RomExtensionRouterTest {
             val html = getConn.inputStream.bufferedReader().readText()
             assertTrue(html.contains("dip/tyk"))
             assertTrue(html.contains("multiple"))
-            assertTrue(html.contains("dropzone"))
+            assertTrue(html.contains(".dropzone{display:block"))
+            assertFalse("Global system dropdown should be removed in auto-only mode", html.contains("<select id=\"target\">"))
+            assertTrue("Inline 409 candidate picker should be present", html.contains("candidates"))
             getConn.disconnect()
 
             // 2. POST /upload with .rvz streams directly to ROMs/gc/
