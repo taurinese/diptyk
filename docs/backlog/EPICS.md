@@ -14,6 +14,7 @@
 | **E6 — Smart Boxart & Live Cover Pipeline** | `v0.3.0` | 2/2 | Done |
 | **E7 — Favorites, Recents & Playtime** | `v0.3.0` | 2/2 | Done |
 | **E8 — Home Launcher, Screen Swap & Auto-Update** | `v0.3.0` | 2/2 | Done |
+| **E9 — Batch Wi-Fi Drop & Auto-Unzip** | `v0.3.1` | 2/2 | Done |
 
 ## E1 — Dual-Screen Walking Skeleton
 
@@ -71,3 +72,10 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E8-01 — Default Home launcher support (CATEGORY_HOME) & Top/Bottom screen swap setting](./tickets/E8-01-home-launcher-and-screen-swap.md) | `P1` | `S` | **Done** | E4-02 | — |
 | [E8-02 — In-app GitHub Releases Auto-Update button in Laptop zone settings](./tickets/E8-02-github-auto-update-button.md) | `P2` | `S` | **Done** | E8-01 | — |
+
+## E9 — Batch Wi-Fi Drop & Auto-Unzip
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E9-01 — Multi-file drag-and-drop batch queue in Wi-Fi Drop web UI](./tickets/E9-01-batch-wifi-drop-ui.md) | `P1` | `S` | **Done** | E4-01 | — |
+| [E9-02 — Streaming auto-unzip & automatic system routing for .zip ROM uploads](./tickets/E9-02-auto-unzip-rom-uploads.md) | `P1` | `M` | **Done** | E9-01 | — |
