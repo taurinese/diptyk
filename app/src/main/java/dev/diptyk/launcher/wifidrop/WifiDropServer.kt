@@ -425,43 +425,29 @@ class WifiDropServer(
                 .card{width:min(580px,94vw);padding:32px;border:1px solid #22252e;border-radius:18px;background:#0c0e14}
                 h1{font-size:18px;letter-spacing:.14em;margin:0 0 6px;font-weight:500}
                 p{color:#8a90a0;font-size:13px;margin:0 0 18px}
-                select{width:100%;margin-bottom:14px;padding:10px 12px;border-radius:10px;border:1px solid #262a35;background:#12151f;color:#fafafa}
-                .dropzone{border:1.5px dashed #33394a;border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;transition:.15s;background:#090b10;margin-bottom:14px}
+                .dropzone{display:block;width:100%;box-sizing:border-box;border:1.5px dashed #33394a;border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;transition:.15s;background:#090b10;margin-bottom:14px}
                 .dropzone.over{border-color:#7ce8a4;background:#0f1714}
                 .dropzone strong{display:block;font-size:14px;margin-bottom:4px}
                 .dropzone span{font-size:12px;color:#7e8596}
                 input[type=file]{display:none}
                 button{width:100%;padding:12px;border:0;border-radius:10px;background:#fafafa;color:#06070a;font-weight:600;cursor:pointer}
                 button:disabled{opacity:.45;cursor:not-allowed}
-                .queue{margin-top:16px;display:flex;flex-direction:column;gap:8px;max-height:240px;overflow:auto}
-                .item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;background:#12151f;font-size:12px}
+                .queue{margin-top:16px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}
+                .item{display:flex;flex-direction:column;gap:6px;padding:9px 12px;border-radius:10px;background:#12151f;font-size:12px}
+                .item .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
                 .item .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
                 .item .st{color:#9cc7ff;white-space:nowrap}
                 .item .st.ok{color:#7ce8a4}
                 .item .st.err{color:#ff8a8a}
+                .picks{display:flex;flex-wrap:wrap;gap:6px}
+                .pick{width:auto;padding:4px 10px;border-radius:999px;background:#1c2233;color:#fafafa;border:1px solid #38415a;font-size:11px;font-weight:500}
                 #summary{margin-top:14px;font-size:12px;color:#8a90a0}
               </style>
             </head>
             <body>
               <div class="card">
                 <h1>dip/tyk · WI-FI DROP</h1>
-                <p>Glisse un lot de ROMs, BIOS ou archives .zip (décompression & tri automatiques).</p>
-                <select id="target">
-                  <option value="">Tri automatique par extension (recommandé)</option>
-                  <option value="n3ds">Nintendo 3DS (n3ds)</option>
-                  <option value="nds">Nintendo DS (nds)</option>
-                  <option value="gc">GameCube (gc)</option>
-                  <option value="wii">Wii (wii)</option>
-                  <option value="switch">Nintendo Switch (switch)</option>
-                  <option value="ps2">PlayStation 2 (ps2)</option>
-                  <option value="psx">PlayStation (psx)</option>
-                  <option value="psp">PSP (psp)</option>
-                  <option value="psvita">PS Vita (psvita · garde le .zip)</option>
-                  <option value="dreamcast">Dreamcast (dreamcast)</option>
-                  <option value="snes">Super Nintendo (snes)</option>
-                  <option value="gba">Game Boy Advance (gba)</option>
-                  <option value="bios">BIOS (/sdcard/BIOS)</option>
-                </select>
+                <p>Glisse tes ROMs, BIOS ou archives .zip : tri et décompression 100 % automatiques par extension.</p>
                 <label class="dropzone" id="dropzone" for="file">
                   <strong>Glisse tes fichiers ici ou clique pour choisir un lot</strong>
                   <span>Multi-fichiers supporté · les .zip 3DS/DS/GC/PS2 sont décompressés automatiquement</span>
@@ -483,7 +469,8 @@ class WifiDropServer(
                   files.forEach((f, i) => {
                     const div = document.createElement('div');
                     div.className = 'item';
-                    div.innerHTML = '<span class="name"></span><span class="st" id="st-' + i + '">En attente</span>';
+                    div.id = 'item-' + i;
+                    div.innerHTML = '<div class="row"><span class="name"></span><span class="st" id="st-' + i + '">En attente</span></div><div class="picks" id="picks-' + i + '"></div>';
                     div.querySelector('.name').textContent = f.name;
                     queueEl.appendChild(div);
                   });
@@ -498,6 +485,9 @@ class WifiDropServer(
                 function uploadOne(f, idx, target) {
                   return new Promise(resolve => {
                     const st = document.getElementById('st-' + idx);
+                    const picks = document.getElementById('picks-' + idx);
+                    picks.innerHTML = '';
+                    st.className = 'st';
                     const url = target ? '/upload?target=' + encodeURIComponent(target) : '/upload';
                     const fd = new FormData();
                     fd.append('file', f);
@@ -506,9 +496,29 @@ class WifiDropServer(
                       if (e.lengthComputable) st.textContent = Math.round(e.loaded * 100 / e.total) + '%';
                     };
                     xhr.onload = () => {
-                      if (xhr.status === 200) { st.textContent = 'OK ✓'; st.className = 'st ok'; }
-                      else { st.textContent = 'Erreur ' + xhr.status; st.className = 'st err'; }
-                      resolve(xhr.status === 200);
+                      if (xhr.status === 200) {
+                        st.textContent = 'OK ✓';
+                        st.className = 'st ok';
+                        resolve(true);
+                      } else if (xhr.status === 409) {
+                        st.textContent = 'Choisir console';
+                        st.className = 'st err';
+                        let candidates = [];
+                        try { candidates = JSON.parse(xhr.responseText).candidates || []; } catch (_) {}
+                        candidates.forEach(c => {
+                          const b = document.createElement('button');
+                          b.type = 'button';
+                          b.className = 'pick';
+                          b.textContent = c.toUpperCase();
+                          b.onclick = () => uploadOne(f, idx, c);
+                          picks.appendChild(b);
+                        });
+                        resolve(false);
+                      } else {
+                        st.textContent = 'Erreur ' + xhr.status;
+                        st.className = 'st err';
+                        resolve(false);
+                      }
                     };
                     xhr.onerror = () => { st.textContent = 'Erreur réseau'; st.className = 'st err'; resolve(false); };
                     xhr.open('POST', url);
@@ -518,11 +528,10 @@ class WifiDropServer(
                 sendBtn.onclick = async () => {
                   if (!files.length) return;
                   sendBtn.disabled = true;
-                  const target = document.getElementById('target').value;
                   let ok = 0;
                   for (let i = 0; i < files.length; i++) {
                     summaryEl.textContent = 'Envoi ' + (i + 1) + ' / ' + files.length + '…';
-                    if (await uploadOne(files[i], i, target)) ok++;
+                    if (await uploadOne(files[i], i, null)) ok++;
                   }
                   summaryEl.textContent = 'Terminé : ' + ok + ' / ' + files.length + ' transféré(s).';
                   sendBtn.disabled = false;
