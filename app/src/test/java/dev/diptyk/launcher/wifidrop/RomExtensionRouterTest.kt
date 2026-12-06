@@ -94,7 +94,7 @@ class RomExtensionRouterTest {
         assertTrue("Expected bound ephemeral port > 0", port > 0)
 
         try {
-            // 1. GET / serves upload UI
+            // 1. GET / serves multi-file batch dropzone UI
             val getConn = (URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5_000
                 readTimeout = 5_000
@@ -102,6 +102,8 @@ class RomExtensionRouterTest {
             assertEquals(200, getConn.responseCode)
             val html = getConn.inputStream.bufferedReader().readText()
             assertTrue(html.contains("dip/tyk"))
+            assertTrue(html.contains("multiple"))
+            assertTrue(html.contains("dropzone"))
             getConn.disconnect()
 
             // 2. POST /upload with .rvz streams directly to ROMs/gc/
@@ -121,6 +123,19 @@ class RomExtensionRouterTest {
             val ps2Status = uploadMultipart(port, "/upload?target=ps2", "SOTC.chd", "demo".toByteArray())
             assertEquals(200, ps2Status)
             assertTrue(File(root, "ROMs/ps2/SOTC.chd").exists())
+
+            // 5. POST /upload with .zip containing a .3ds ROM auto-unzips to ROMs/n3ds/
+            val zipOut = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(zipOut).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("Fire Emblem Awakening (Europe).3ds"))
+                zos.write("3DS_DATA".toByteArray())
+                zos.closeEntry()
+            }
+            val zipStatus = uploadMultipart(port, "/upload", "Fire Emblem.zip", zipOut.toByteArray())
+            assertEquals(200, zipStatus)
+            val extracted3ds = File(root, "ROMs/n3ds/Fire Emblem Awakening (Europe).3ds")
+            assertTrue("Expected auto-extracted .3ds ROM", extracted3ds.exists())
+            assertEquals("3DS_DATA", extracted3ds.readText())
         } finally {
             server.stop()
         }
