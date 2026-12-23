@@ -18,7 +18,7 @@ cd diptyk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> Status: **v0.1.0 in planning / pre-alpha** — see [ROADMAP.md](./docs/ROADMAP.md) and [EPICS.md](./docs/backlog/EPICS.md).
+> Status: **v0.3.1 tagged · v0.4.0 in development** — see [ROADMAP.md](./docs/ROADMAP.md) and [EPICS.md](./docs/backlog/EPICS.md).
 
 ## Documentation
 

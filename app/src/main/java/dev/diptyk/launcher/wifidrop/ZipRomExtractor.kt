@@ -1,11 +1,8 @@
 package dev.diptyk.launcher.wifidrop
 
 import dev.diptyk.launcher.library.SystemId
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
 data class ExtractedRom(
     val file: File,
@@ -20,7 +17,6 @@ data class ExtractedRom(
  */
 object ZipRomExtractor {
 
-    private const val BUFFER_SIZE = 64 * 1024
 
     fun shouldAutoUnzip(filename: String, explicitTarget: String?): Boolean {
         val ext = filename.substringAfterLast('.', "").lowercase()
@@ -34,62 +30,30 @@ object ZipRomExtractor {
         zipFile: File,
         storageRoot: File,
         explicitTarget: String? = null,
+        onSkip: (String) -> Unit = {},
     ): List<ExtractedRom> {
         val extracted = mutableListOf<ExtractedRom>()
-        val buffer = ByteArray(BUFFER_SIZE)
-
-        ZipInputStream(BufferedInputStream(FileInputStream(zipFile), BUFFER_SIZE)).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                try {
-                    if (entry.isDirectory) continue
-                    val rawName = entry.name
-                    if (rawName.contains("__MACOSX/") || rawName.substringAfterLast('/').startsWith(".")) {
-                        continue
-                    }
-
-                    val safeName = RomExtensionRouter.sanitizeFilename(rawName)
-                    if (safeName.isEmpty()) continue
-                    if (safeName.substringAfterLast('.', "").equals("zip", ignoreCase = true)) continue
-
-                    val decision = RomExtensionRouter.route(safeName, explicitTarget)
-                    if (decision !is RouteDecision.Direct) continue
-
-                    val destFile = RomExtensionRouter.resolveDestinationFile(storageRoot, safeName, explicitTarget)
-                        ?: continue
-                    destFile.parentFile?.mkdirs()
-
-                    val partFile = File(destFile.parentFile, "$safeName.part")
-                    var written = 0L
-                    try {
-                        FileOutputStream(partFile).use { fos ->
-                            while (true) {
-                                val read = zis.read(buffer)
-                                if (read == -1) break
-                                fos.write(buffer, 0, read)
-                                written += read
-                            }
-                        }
-                        if (destFile.exists()) destFile.delete()
-                        if (!partFile.renameTo(destFile)) {
-                            partFile.copyTo(destFile, overwrite = true)
-                            partFile.delete()
-                        }
-                        extracted.add(
-                            ExtractedRom(
-                                file = destFile,
-                                systemId = decision.systemId,
-                                relativeDir = decision.relativeDir,
-                                bytes = written,
-                            ),
-                        )
-                    } catch (e: Exception) {
-                        partFile.delete()
-                        throw e
-                    }
-                } finally {
-                    zis.closeEntry()
+        ZipFile(zipFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory || entry.name.contains("__MACOSX/") ||
+                    entry.name.substringAfterLast('/').startsWith(".")) continue
+                val name = RomExtensionRouter.sanitizeFilename(entry.name)
+                if (name.isEmpty() || name.endsWith(".zip", ignoreCase = true)) continue
+                val decision = RomExtensionRouter.route(name, explicitTarget) as? RouteDecision.Direct ?: continue
+                val destination = RomExtensionRouter.resolveDestinationFile(storageRoot, name, explicitTarget) ?: continue
+                if (destination.exists()) {
+                    onSkip(name)
+                    continue
                 }
+                val file = zip.getInputStream(entry).use { input ->
+                    ImportFile.receive(destination, input, entry.size, crc = entry.crc) {
+                        if (input.read() != -1) throw java.io.IOException("Unexpected entry size")
+                    }
+                }
+                if (file == null) onSkip(name)
+                else extracted.add(ExtractedRom(file, decision.systemId, decision.relativeDir, entry.size))
             }
         }
         return extracted

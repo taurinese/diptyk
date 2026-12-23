@@ -8,6 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
+| **E11 — Reliable library and transfers** | `v0.4.0` | 1/1 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -31,6 +32,12 @@
 | [E10-01 — Fix Filament CoverArtwork shader binding & center game title under lifted 3D box](./tickets/E10-01-filament-cover-shader-and-title-layout.md) | `P0` | `S` | **Done** | E6-02 | — |
 | [E10-02 — Console-specific button prompt badges & icon-only refresh button on 3D shelf](./tickets/E10-02-console-button-glyphs-and-shelf-refresh.md) | `P1` | `S` | **Done** | E10-01, E7-02 | — |
 | [E10-03 — Always-auto Wi-Fi Drop routing with per-file disambiguation for ambiguous ROMs](./tickets/E10-03-auto-only-wifi-drop-ui.md) | `P1` | `S` | **Done** | E9-02 | — |
+
+## E11 — Reliable library and transfers
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E11-01 — Preserve existing games through duplicates and incomplete uploads](./tickets/E11-01-safe-imports.md) | `P0` | `M` | **Done** | — | ##48 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
