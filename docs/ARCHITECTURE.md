@@ -15,7 +15,7 @@
 - **ADR-002 — Cycles Renders for Top Studio, Real-Time 3D for Bottom Shelf**: Top screen cross-fades Blender Cycles lighting-state renders (photorealistic grain/shadows at 120 FPS, ~0% GPU load). Bottom screen renders real-time interactive 3D boxes on a smoked-walnut shelf. Trade-off: adding a new console requires rendering its 3 Cycles lighting variants (~15 s in Blender).
 - **ADR-003 — On-Demand Embedded HTTP Server for Wi-Fi Drop**: Start an embedded HTTP server (NanoHTTPD / Ktor CIO) only while the Laptop zone is active, streaming uploads directly to `/sdcard/ROMs/` in chunks. Trade-off: transfers pause if user leaves the Wi-Fi Drop screen.
 - **ADR-004 — Google Filament (Vulkan PBR) for Bottom 3D Shelf**: Render the interactive single-row walnut shelf and `.glb` game cases natively on Display `4` using Google Filament (`filament-android` + `gltfio-android`) for Cycles-grade PBR (Clearcoat, IBL, ACES Filmic), 120 FPS, and minimal RAM footprint (< 50 MB). Trade-off: higher initial setup boilerplate than WebView.
-- **ADR-005 — Strict TDD & CI Quality Gates**: Every ticket is implemented Red → Green → Refactor (JUnit 5 + Robolectric + JaCoCo coverage report), enforced by `.github/workflows/ci.yml` on `main` and `dev`.
+- **ADR-005 — Strict TDD & CI Quality Gates**: Every ticket is implemented Red → Green → Refactor (JUnit 5 + Robolectric), enforced by `.github/workflows/ci.yml` on `main` and `dev`.
 
 ## Simplicity Gate & Constraints
 - Target hardware: **AYN Thor** (Snapdragon 8 Gen 2 / Adreno 740, Android 13, Display `0` 1920×1080 120 Hz, Display `4` 1240×1080 120 Hz, `Odin Controller` VID `0x2020` PID `0x0111`).
@@ -24,3 +24,8 @@
 
 ## Open Questions
 - **OQ-002**: Cover scraper fallback when a ROM filename doesn't match Libretro No-Intro naming (fuzzy match vs ScreenScraper API key in `v0.2.0`).
+
+## Import durability and tests
+Each file is staged on its destination volume. A complete multipart trailer or the ZIP entry size and CRC must validate before publication. Atomic replacement is opt-in for individual files. ZIP imports keep the first successful copy and skip collisions. Transactions are per file, so an error in a later entry can leave earlier imports available.
+
+The Gradle test task runs JUnit Jupiter and Vintage together to keep the existing JUnit 4 Robolectric suite discoverable. These EPL-2.0 test dependencies add no APK code.

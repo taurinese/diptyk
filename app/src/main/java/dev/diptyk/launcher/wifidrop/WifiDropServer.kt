@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
@@ -139,7 +139,11 @@ class WifiDropServer(
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_HTML)
                 }
                 method == "POST" && path == "/upload" -> {
-                    handleMultipartUpload(input, output, headers, query["target"])
+                    try {
+                        handleMultipartUpload(input, output, headers, query["target"], query["collision"])
+                    } catch (_: IOException) {
+                        writeResponse(output, 400, "Bad Request", "application/json", """{"error":"incomplete_or_storage_error"}""")
+                    }
                 }
                 else -> {
                     writeResponse(output, 404, "Not Found", "text/plain", "Not Found")
@@ -153,7 +157,15 @@ class WifiDropServer(
         output: OutputStream,
         headers: Map<String, String>,
         queryTarget: String?,
+        collision: String?,
     ) {
+        var remaining = headers["content-length"]?.toLongOrNull() ?: throw IOException("Missing length")
+        fun bodyLine(): String {
+            val line = readAsciiLine(input) ?: throw IOException("Truncated header")
+            remaining -= line.length + 2
+            if (remaining < 0) throw IOException("Invalid length")
+            return line
+        }
         val contentType = headers["content-type"].orEmpty()
         val boundary = extractBoundary(contentType)
         if (boundary == null) {
@@ -162,8 +174,8 @@ class WifiDropServer(
         }
 
         val startDelimiter = "--$boundary"
-        val firstLine = readAsciiLine(input)
-        if (firstLine == null || !firstLine.startsWith(startDelimiter)) {
+        val firstLine = bodyLine()
+        if (firstLine != startDelimiter) {
             writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid multipart body"}""")
             return
         }
@@ -171,10 +183,10 @@ class WifiDropServer(
         // Read part headers
         var rawFilename: String? = null
         while (true) {
-            val line = readAsciiLine(input) ?: break
+            val line = bodyLine()
             if (line.isEmpty()) break
             if (line.lowercase().startsWith("content-disposition:")) {
-                rawFilename = extractFilename(line)
+                rawFilename = extractFilename(line)?.toByteArray(Charsets.ISO_8859_1)?.toString(Charsets.UTF_8)
             }
         }
 
@@ -185,8 +197,31 @@ class WifiDropServer(
             return
         }
 
+        // A single FormData part. Browsers may omit the final CRLF.
+        val end = "\r\n--$boundary--".toByteArray(Charsets.US_ASCII)
+        val payloadSize = (remaining - end.size - 2).coerceAtLeast(0)
+        if (remaining <= end.size) throw IOException("Empty upload")
+        fun receive(destination: File): File? =
+            ImportFile.receive(destination, input, payloadSize, collision) { out ->
+                val trailer = ByteArray((remaining - payloadSize).toInt())
+                java.io.DataInputStream(input).readFully(trailer)
+                val prefix = trailer.size - end.size
+                when {
+                    trailer.copyOfRange(0, end.size).contentEquals(end) &&
+                        trailer.takeLast(2) == listOf(13.toByte(), 10.toByte()) -> Unit
+                    trailer.copyOfRange(prefix, trailer.size).contentEquals(end) -> out.write(trailer, 0, prefix)
+                    else -> throw IOException("Invalid multipart trailer")
+                }
+            }
+
         if (ZipRomExtractor.shouldAutoUnzip(safeName, queryTarget)) {
-            handleZipUpload(input, output, boundary, safeName, queryTarget)
+            val tmpDir = File(storageRoot, ".diptyk_tmp").apply { mkdirs() }
+            val tmp = receive(File(tmpDir, java.util.UUID.randomUUID().toString())) ?: throw IOException()
+            try {
+                handleZipUpload(output, tmp, safeName, queryTarget)
+            } finally {
+                tmp.delete()
+            }
             return
         }
 
@@ -221,54 +256,33 @@ class WifiDropServer(
                     return
                 }
                 destFile.parentFile?.mkdirs()
-                val partFile = File(destFile.parentFile, "$safeName.part")
-                val boundaryMarker = "\r\n--$boundary".toByteArray(Charsets.US_ASCII)
-
-                val writtenBytes = try {
-                    FileOutputStream(partFile).use { fos ->
-                        streamUntilBoundary(input, fos, boundaryMarker)
-                    }
-                } catch (e: Exception) {
-                    partFile.delete()
-                    writeResponse(output, 500, "Internal Server Error", "application/json", """{"error":"Write failed"}""")
+                val saved = receive(destFile)
+                if (saved == null) {
+                    writeResponse(output, 409, "Conflict", "application/json", """{"error":"duplicate"}""")
                     return
                 }
-
-                if (destFile.exists()) destFile.delete()
-                if (!partFile.renameTo(destFile)) {
-                    partFile.copyTo(destFile, overwrite = true)
-                    partFile.delete()
-                }
-
-                _events.tryEmit(TransferEvent.FileReceived(destFile, decision.systemId, writtenBytes))
-                onFileReceived(destFile, decision.systemId)
+                val writtenBytes = saved.length()
+                _events.tryEmit(TransferEvent.FileReceived(saved, decision.systemId, writtenBytes))
+                onFileReceived(saved, decision.systemId)
                 writeResponse(
                     output,
                     200,
                     "OK",
                     "application/json",
-                    """{"status":"ok","file":"$safeName","target":"${decision.relativeDir}","bytes":$writtenBytes}""",
+                    """{"status":"ok","file":"${saved.name}","target":"${decision.relativeDir}","bytes":$writtenBytes}""",
                 )
             }
         }
     }
 
-    private fun handleZipUpload(
-        input: BufferedInputStream,
-        output: OutputStream,
-        boundary: String,
-        safeZipName: String,
-        queryTarget: String?,
-    ) {
-        val tmpDir = File(storageRoot, ".diptyk_tmp").apply { mkdirs() }
-        val tmpZip = File(tmpDir, "${System.nanoTime()}_$safeZipName")
-        val boundaryMarker = "\r\n--$boundary".toByteArray(Charsets.US_ASCII)
-
+    private fun handleZipUpload(output: OutputStream, tmpZip: File, safeZipName: String, queryTarget: String?) {
+        var skipped = 0
         try {
-            FileOutputStream(tmpZip).use { fos ->
-                streamUntilBoundary(input, fos, boundaryMarker)
+            val extracted = ZipRomExtractor.extract(tmpZip, storageRoot, queryTarget) { skipped++ }
+            if (extracted.isEmpty() && skipped > 0) {
+                writeResponse(output, 409, "Conflict", "application/json", """{"error":"zip_duplicates","skipped":$skipped}""")
+                return
             }
-            val extracted = ZipRomExtractor.extract(tmpZip, storageRoot, queryTarget)
             if (extracted.isEmpty()) {
                 _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "No supported ROM found in archive"))
                 writeResponse(
@@ -291,67 +305,11 @@ class WifiDropServer(
                 200,
                 "OK",
                 "application/json",
-                """{"status":"ok","extracted":[$filesJson],"target":"${extracted.first().relativeDir}","bytes":$totalBytes}""",
+                """{"status":"ok","skipped":$skipped,"extracted":[$filesJson],"target":"${extracted.first().relativeDir}","bytes":$totalBytes}""",
             )
         } catch (e: Exception) {
             writeResponse(output, 500, "Internal Server Error", "application/json", """{"error":"Unzip failed"}""")
-        } finally {
-            tmpZip.delete()
         }
-    }
-
-    /**
-     * Streams bytes from [input] into [output] until [marker] is encountered,
-     * keeping only a small rolling window of size `BUFFER_SIZE + marker.size` in memory.
-     */
-    private fun streamUntilBoundary(input: InputStream, output: OutputStream, marker: ByteArray): Long {
-        val readBuf = ByteArray(BUFFER_SIZE)
-        var tail = ByteArray(0)
-        var totalWritten = 0L
-
-        while (true) {
-            val read = input.read(readBuf)
-            if (read == -1) {
-                if (tail.isNotEmpty()) {
-                    output.write(tail)
-                    totalWritten += tail.size
-                }
-                return totalWritten
-            }
-
-            val combined = ByteArray(tail.size + read)
-            System.arraycopy(tail, 0, combined, 0, tail.size)
-            System.arraycopy(readBuf, 0, combined, tail.size, read)
-
-            val matchIdx = indexOfBytes(combined, marker)
-            if (matchIdx >= 0) {
-                if (matchIdx > 0) {
-                    output.write(combined, 0, matchIdx)
-                    totalWritten += matchIdx
-                }
-                return totalWritten
-            }
-
-            val keep = (marker.size - 1).coerceAtMost(combined.size)
-            val flushLen = combined.size - keep
-            if (flushLen > 0) {
-                output.write(combined, 0, flushLen)
-                totalWritten += flushLen
-            }
-            tail = combined.copyOfRange(flushLen, combined.size)
-        }
-    }
-
-    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray): Int {
-        if (needle.isEmpty() || haystack.size < needle.size) return -1
-        val limit = haystack.size - needle.size
-        outer@ for (i in 0..limit) {
-            for (j in needle.indices) {
-                if (haystack[i + j] != needle[j]) continue@outer
-            }
-            return i
-        }
-        return -1
     }
 
     private fun readAsciiLine(input: InputStream): String? {
@@ -362,6 +320,7 @@ class WifiDropServer(
                 return if (baos.size() == 0) null else baos.toString("ISO-8859-1")
             }
             if (b == '\n'.code) break
+            if (baos.size() >= 8192) throw IOException("Line too long")
             if (b != '\r'.code) baos.write(b)
         }
         return baos.toString("ISO-8859-1")
@@ -482,13 +441,16 @@ class WifiDropServer(
                 dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add('over'); };
                 dropzone.ondragleave = () => dropzone.classList.remove('over');
                 dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove('over'); addFiles(e.dataTransfer.files); };
-                function uploadOne(f, idx, target) {
+                function uploadOne(f, idx, target, collision) {
                   return new Promise(resolve => {
                     const st = document.getElementById('st-' + idx);
                     const picks = document.getElementById('picks-' + idx);
                     picks.innerHTML = '';
                     st.className = 'st';
-                    const url = target ? '/upload?target=' + encodeURIComponent(target) : '/upload';
+                    const params = new URLSearchParams();
+                    if (target) params.set('target', target);
+                    if (collision) params.set('collision', collision);
+                    const url = '/upload?' + params;
                     const fd = new FormData();
                     fd.append('file', f);
                     const xhr = new XMLHttpRequest();
@@ -497,11 +459,24 @@ class WifiDropServer(
                     };
                     xhr.onload = () => {
                       if (xhr.status === 200) {
-                        st.textContent = 'OK ✓';
+                        const skipped = JSON.parse(xhr.responseText).skipped || 0;
+                        st.textContent = skipped ? 'OK · ' + skipped + ' doublon(s) ignoré(s)' : 'OK ✓';
                         st.className = 'st ok';
                         resolve(true);
                       } else if (xhr.status === 409) {
-                        st.textContent = 'Choisir console';
+                        const error = JSON.parse(xhr.responseText).error;
+                        st.textContent = error === 'ambiguous' ? 'Choisir console' : 'Doublon ignoré';
+                        if (error === 'duplicate') {
+                          for (const [mode, label] of [['keep','Garder les deux'],['replace','Remplacer']]) {
+                            const button = document.createElement('button');
+                            button.className = 'pick';
+                            button.textContent = label;
+                            button.onclick = () => {
+                              if (mode !== 'replace' || confirm('Remplacer ' + f.name + ' ?')) uploadOne(f, idx, target, mode);
+                            };
+                            picks.appendChild(button);
+                          }
+                        }
                         st.className = 'st err';
                         let candidates = [];
                         try { candidates = JSON.parse(xhr.responseText).candidates || []; } catch (_) {}
