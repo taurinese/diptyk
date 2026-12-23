@@ -250,4 +250,22 @@ class DualDisplayLifecycleTest {
 
         controller.pause().stop().destroy()
     }
+
+    @Test fun startAndTouchOpenLibraryBrowser() {
+        ShadowDisplayManager.addDisplay("w1240dp-h1080dp")
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_BUTTON_START, null))
+        val first = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue(first is dev.diptyk.launcher.ui.LibraryBrowser)
+        first.dismiss()
+        val buttons = arrayListOf<android.view.View>()
+        activity.activeShelfView!!.findViewsWithText(buttons, "Bibliothèque", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        assertTrue(buttons.single { it.contentDescription == "Bibliothèque" }.performClick())
+        val second = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertNotSame(first, second)
+        assertTrue(second is dev.diptyk.launcher.ui.LibraryBrowser)
+        second.dismiss()
+        controller.pause().stop().destroy()
+    }
 }

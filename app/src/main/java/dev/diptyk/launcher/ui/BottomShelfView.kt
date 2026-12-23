@@ -85,6 +85,7 @@ class BottomShelfView(
         }
     }
 
+    var onBrowse: () -> Unit = {}
     private var downX = 0f
     private var downY = 0f
     private var lastX = 0f
@@ -133,6 +134,15 @@ class BottomShelfView(
             marginEnd = 22
         }
         addView(refreshButton, refreshLp)
+        addView(TextView(context).apply {
+            text = "⌕  START"
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            contentDescription = "Bibliothèque"
+            setOnClickListener { onBrowse() }
+        }, LayoutParams(130, 64, Gravity.TOP or Gravity.START).apply { marginStart = 12 })
+        titleView.setOnClickListener { launchSelected() }
 
         // Bottom black bar: console · emulator (+ playtime) on left, console-styled prompts on right
         val footerBg = GradientDrawable(
@@ -238,7 +248,7 @@ class BottomShelfView(
     }
 
     fun refreshMetadata() {
-        if (filterMode == ShelfFilterMode.RECENTS) {
+        if (filterMode != ShelfFilterMode.ALL) {
             applyFilterAndRebuild()
         } else {
             refreshFooter()
