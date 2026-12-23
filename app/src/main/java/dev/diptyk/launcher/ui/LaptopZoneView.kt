@@ -14,7 +14,8 @@ import android.widget.TextView
 enum class LaptopAction(val title: String, val subtitle: String, val badge: String) {
     MOONLIGHT("Moonlight", "PC Streaming · Sunshine / Artemis", "STREAM"),
     OBTAINIUM("Obtainium", "Mises à jour des émulateurs", "MAJ"),
-    RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser /sdcard/ROMs/ immédiatement", "SYNC"),
+    RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser les dossiers de jeux", "SYNC"),
+    STORAGE("Dossiers de jeux", "Stockage interne, microSD et autorisations", "ROM"),
     WIFI_DROP("Wi-Fi Drop", "Démarrer ou arrêter le transfert sur un réseau de confiance", "OFF"),
     HOME_LAUNCHER("Accueil par défaut", "Définir dip/tyk comme launcher Android", "HOME"),
     SWAP_SCREENS("Inverser Haut ↔ Bas", "Préférence d'inversion des deux écrans", "OFF"),

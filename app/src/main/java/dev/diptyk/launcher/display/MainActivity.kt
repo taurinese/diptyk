@@ -18,6 +18,12 @@ import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.CoverFetcher
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.RomScanner
+import dev.diptyk.launcher.library.StorageRoots
+import dev.diptyk.launcher.library.ScanStatus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherSettings
@@ -43,7 +49,11 @@ class MainActivity : AppCompatActivity() {
 
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
-    private val romScanner = RomScanner()
+    private val storage by lazy { StorageRoots(this) }
+    private val scanLock = Mutex()
+    private var scanJob: Job? = null
+    private var coverJob: Job? = null
+    private var diagnostics = ""
 
     private lateinit var displayManager: DisplayManager
     private lateinit var consolePreferences: ConsolePreferences
@@ -82,6 +92,7 @@ class MainActivity : AppCompatActivity() {
             launcherState.selectZone(zone)
         }
         setContentView(topStudioView)
+        storage.guide(this)
     }
 
     override fun onStart() {
@@ -187,11 +198,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
-            LaptopAction.WIFI_DROP -> if (wifiDropServer?.isRunning == true) stopWifiDropServer() else startWifiDropServer()
+            LaptopAction.STORAGE -> storage.edit(this) { rescanLibraryAsync() }
+            LaptopAction.WIFI_DROP -> when {
+                wifiDropServer?.isRunning == true -> stopWifiDropServer()
+                !storage.hasAccess() -> storage.edit(this) {}
+                else -> startWifiDropServer()
+            }
             LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
             LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
             LaptopAction.RESCAN_LIBRARY -> {
-                bottomPresentation?.laptopZoneView?.setLastTransfer("Rescan de /sdcard/ROMs/…")
+                bottomPresentation?.laptopZoneView?.setLastTransfer("Analyse des dossiers…")
                 rescanLibraryAsync()
             }
             LaptopAction.HOME_LAUNCHER -> {
@@ -254,14 +270,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun rescanLibraryAsync() {
-        uiScope?.launch {
-            val games = withContext(Dispatchers.IO) { romScanner.scanAll() }
-            cachedGames = games
-            syncBottomLibrary()
-            coverFetcher.fetchMissingCovers(games) { game, _ ->
-                runOnUiThread {
-                    bottomPresentation?.shelfView?.refreshCover(game)
+    private fun rescanLibraryAsync(afterTransfer: Boolean = false) {
+        scanJob?.cancel()
+        scanJob = uiScope?.launch {
+            if (afterTransfer) delay(600)
+            if (!storage.hasAccess()) {
+                diagnostics = "Accès requis · Outils → Dossiers de jeux"
+                bottomPresentation?.laptopZoneView?.setLastTransfer(diagnostics)
+                return@launch
+            }
+            val report = try {
+                scanLock.withLock {
+                    withContext(Dispatchers.IO) { RomScanner(storage.roots()).scan() }
+                }
+            } catch (_: SecurityException) {
+                bottomPresentation?.laptopZoneView?.setLastTransfer("Accès au stockage refusé")
+                return@launch
+            }
+            diagnostics = report.roots.joinToString("\n") { root ->
+                val result = when (root.status) {
+                    ScanStatus.MISSING -> "Dossier absent"
+                    ScanStatus.NOT_A_DIRECTORY -> "Chemin invalide"
+                    ScanStatus.INACCESSIBLE -> "Lecture impossible"
+                    ScanStatus.EMPTY -> "Dossier vide"
+                    ScanStatus.UNSUPPORTED -> "Format non reconnu"
+                    ScanStatus.DUPLICATE -> "Déjà analysé"
+                    ScanStatus.SCANNED -> "${root.gameCount} jeux"
+                }
+                "${root.path} · $result"
+            }
+            bottomPresentation?.laptopZoneView?.setLastTransfer(diagnostics)
+            if (report.games != cachedGames || coverJob?.isActive != true) {
+                cachedGames = report.games
+                syncBottomLibrary()
+                coverJob?.cancel()
+                coverJob = uiScope?.launch {
+                    coverFetcher.fetchMissingCovers(report.games) { game, _ ->
+                        runOnUiThread { bottomPresentation?.shelfView?.refreshCover(game) }
+                    }
                 }
             }
         }
@@ -273,7 +319,7 @@ class MainActivity : AppCompatActivity() {
             onFileReceived = { file, _ ->
                 runOnUiThread {
                     bottomPresentation?.laptopZoneView?.setLastTransfer("Reçu : ${file.name}")
-                    rescanLibraryAsync()
+                    rescanLibraryAsync(afterTransfer = true)
                 }
             },
         )
@@ -349,6 +395,7 @@ class MainActivity : AppCompatActivity() {
                 ::rescanLibraryAsync,
             )
             presentation.show()
+            presentation.laptopZoneView?.setLastTransfer(diagnostics)
             presentation.laptopZoneView?.setSwapScreensState(launcherSettings.swapScreens)
             bottomPresentation = presentation
             attachedDisplayId = secondary.displayId
