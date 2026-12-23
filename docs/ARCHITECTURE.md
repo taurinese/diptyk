@@ -29,3 +29,8 @@
 Each file is staged on its destination volume. A complete multipart trailer or the ZIP entry size and CRC must validate before publication. Atomic replacement is opt-in for individual files. ZIP imports keep the first successful copy and skip collisions. Transactions are per file, so an error in a later entry can leave earlier imports available.
 
 The Gradle test task runs JUnit Jupiter and Vintage together to keep the existing JUnit 4 Robolectric suite discoverable. These EPL-2.0 test dependencies add no APK code.
+
+## Screen roles and removable storage
+DisplaySwapPlanner maps studio and interaction roles onto the two physical screens. MainActivity destroys mismatched surfaces before creating new ones. InteractionSurfaceHost owns the shelf, carousel and laptop together, including their renderer lifetimes. The saved screen preference drives the assignment at startup.
+
+StorageRoots keeps an ordered list of paths. Scans deduplicate canonical paths and ignore symlinks below configured roots. A serialized scan and short debounce coalesce bursts of import notifications. Removable roots are for reading. Wi-Fi Drop still writes to internal storage.

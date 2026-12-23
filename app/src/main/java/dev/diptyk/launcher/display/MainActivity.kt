@@ -7,7 +7,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Display
 import android.view.KeyEvent
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -24,20 +26,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import dev.diptyk.launcher.state.StudioZone
-import dev.diptyk.launcher.update.AppUpdateChecker
-import dev.diptyk.launcher.update.UpdateCheckResult
+import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleGameFilter
+import dev.diptyk.launcher.ui.ConsoleSwitcherView
 import dev.diptyk.launcher.ui.LaptopAction
+import dev.diptyk.launcher.ui.LaptopZoneView
 import dev.diptyk.launcher.ui.TopStudioView
 import dev.diptyk.launcher.ui.ZoneInputHandler
+import dev.diptyk.launcher.update.AppUpdateChecker
+import dev.diptyk.launcher.update.UpdateCheckResult
 import dev.diptyk.launcher.wifidrop.LanAddressResolver
 import dev.diptyk.launcher.wifidrop.WifiDropServer
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,26 +60,70 @@ class MainActivity : AppCompatActivity() {
     private var coverJob: Job? = null
     private var diagnostics = ""
 
+
     private lateinit var displayManager: DisplayManager
     private lateinit var consolePreferences: ConsolePreferences
     private lateinit var launcherSettings: LauncherSettings
     private lateinit var metadataStore: LibraryMetadataStore
     private lateinit var coverFetcher: CoverFetcher
     private val updateChecker = AppUpdateChecker()
-    private lateinit var topStudioView: TopStudioView
+
+    private lateinit var primaryContainer: FrameLayout
+    private var primaryRole: DisplaySurfaceRole? = null
+    private var primaryStudioView: TopStudioView? = null
+    private var primaryInteractionHost: InteractionSurfaceHost? = null
+
     private var activeSessionGameId: String? = null
     private var activeSessionStartMs: Long = 0L
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
+    private var attachedSecondaryRole: DisplaySurfaceRole? = null
     private var cachedGames: List<GameEntry> = emptyList()
     private var lastAppliedConsoleId: String? = null
     private var wifiDropServer: WifiDropServer? = null
+    private var isActivityStarted: Boolean = false
+    private var isReconcilingDisplays: Boolean = false
+    private var lastInteractionSnapshot: InteractionUiSnapshot = InteractionUiSnapshot()
+    private var lastTransferMessage: String? = null
+
+    internal val primaryRootView: FrameLayout
+        get() = primaryContainer
+
+    internal val currentPrimaryRole: DisplaySurfaceRole?
+        get() = primaryRole
+
+    internal val currentSecondaryRole: DisplaySurfaceRole?
+        get() = attachedSecondaryRole
+
+    internal val activePresentation: BottomPresentation?
+        get() = bottomPresentation
+
+    internal val activeTopStudioView: TopStudioView?
+        get() = primaryStudioView ?: bottomPresentation?.studioView
+
+    internal val activeInteractionHost: InteractionSurfaceHost?
+        get() = primaryInteractionHost ?: bottomPresentation?.interactionHost
+
+    internal val activeShelfView: BottomShelfView?
+        get() = activeInteractionHost?.shelfView
+
+    internal val activeConsoleSwitcherView: ConsoleSwitcherView?
+        get() = activeInteractionHost?.consoleSwitcherView
+
+    internal val activeLaptopZoneView: LaptopZoneView?
+        get() = activeInteractionHost?.laptopZoneView
+
+    internal val liveInteractionHostCount: Int
+        get() = listOfNotNull(
+            primaryInteractionHost?.takeUnless { it.isDestroyed },
+            bottomPresentation?.interactionHost?.takeUnless { it.isDestroyed },
+        ).size
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = attachSecondaryDisplayIfAvailable()
         override fun onDisplayRemoved(displayId: Int) = handleDisplayRemoved(displayId)
-        override fun onDisplayChanged(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) = handleDisplayChanged(displayId)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,22 +137,23 @@ class MainActivity : AppCompatActivity() {
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        topStudioView = TopStudioView(this) { zone ->
-            launcherState.selectZone(zone)
-        }
-        setContentView(topStudioView)
+        primaryContainer = FrameLayout(this)
+        setContentView(primaryContainer)
         storage.guide(this)
+        reconcileDisplaySurfaces()
     }
 
     override fun onStart() {
         super.onStart()
+        isActivityStarted = true
+        primaryInteractionHost?.onStart()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         uiScope = scope
         scope.launch {
             launcherState.uiState.collect { ui ->
-                topStudioView.render(ui.activeConsoleId, ui.activeZone)
-                bottomPresentation?.showZone(ui.activeZone)
-                bottomPresentation?.consoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
+                activeTopStudioView?.render(ui.activeConsoleId, ui.activeZone)
+                activeInteractionHost?.showZone(ui.activeZone)
+                activeConsoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
                 if (ui.activeZone != StudioZone.PC || !ui.secondaryDisplayConnected) stopWifiDropServer()
                 if (ui.activeConsoleId != lastAppliedConsoleId) {
                     lastAppliedConsoleId = ui.activeConsoleId
@@ -112,7 +162,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        attachSecondaryDisplayIfAvailable()
+        reconcileDisplaySurfaces()
         rescanLibraryAsync()
     }
 
@@ -124,17 +174,26 @@ class MainActivity : AppCompatActivity() {
             metadataStore.addPlaytime(gameId, elapsed)
             activeSessionGameId = null
             activeSessionStartMs = 0L
-            bottomPresentation?.shelfView?.refreshMetadata()
+            activeShelfView?.refreshMetadata()
         }
     }
 
     override fun onStop() {
+        isActivityStarted = false
         stopWifiDropServer()
         uiScope?.cancel()
         uiScope = null
         displayManager.unregisterDisplayListener(displayListener)
+        primaryInteractionHost?.onStop()
         detachSecondaryDisplay()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        isActivityStarted = false
+        detachSecondaryDisplay()
+        teardownPrimarySurface()
+        super.onDestroy()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -148,7 +207,7 @@ class MainActivity : AppCompatActivity() {
 
         val activeZone = launcherState.uiState.value.activeZone
         if (activeZone == StudioZone.TV) {
-            val switcher = bottomPresentation?.consoleSwitcherView
+            val switcher = activeConsoleSwitcherView
             if (switcher != null) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { switcher.moveFocus(-1); return true }
@@ -162,7 +221,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (activeZone == StudioZone.PC) {
-            val laptop = bottomPresentation?.laptopZoneView
+            val laptop = activeLaptopZoneView
             if (laptop != null) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> { laptop.moveFocus(-1); return true }
@@ -173,7 +232,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val shelf = bottomPresentation?.shelfView
+        val shelf = activeShelfView
         if (shelf != null && activeZone == StudioZone.SHELF) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
@@ -207,7 +266,7 @@ class MainActivity : AppCompatActivity() {
             LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
             LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
             LaptopAction.RESCAN_LIBRARY -> {
-                bottomPresentation?.laptopZoneView?.setLastTransfer("Analyse des dossiers…")
+                updateTransferStatus("Analyse des dossiers…")
                 rescanLibraryAsync()
             }
             LaptopAction.HOME_LAUNCHER -> {
@@ -219,9 +278,11 @@ class MainActivity : AppCompatActivity() {
             }
             LaptopAction.SWAP_SCREENS -> {
                 val swapped = launcherSettings.toggleSwapScreens()
-                bottomPresentation?.laptopZoneView?.setSwapScreensState(swapped)
                 val msg = if (swapped) "Inversion Haut ↔ Bas activée" else "Inversion Haut ↔ Bas désactivée"
-                bottomPresentation?.laptopZoneView?.setLastTransfer(msg)
+                lastTransferMessage = msg
+                reconcileDisplaySurfaces()
+                activeLaptopZoneView?.setSwapScreensState(swapped)
+                activeLaptopZoneView?.setLastTransfer(msg)
             }
             LaptopAction.AUTO_UPDATE -> checkAndInstallUpdateAsync()
         }
@@ -231,33 +292,33 @@ class MainActivity : AppCompatActivity() {
         val currentVersion = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
         }.getOrDefault("0.0.0")
-        bottomPresentation?.laptopZoneView?.setLastTransfer("Vérification des mises à jour (v$currentVersion)…")
+        updateTransferStatus("Vérification des mises à jour (v$currentVersion)…")
 
         uiScope?.launch {
             val result = withContext(Dispatchers.IO) { updateChecker.checkForUpdate(currentVersion) }
             when (result) {
                 is UpdateCheckResult.NoReleasePublished -> {
-                    bottomPresentation?.laptopZoneView?.setLastTransfer("Aucune release publiée pour l'instant (v$currentVersion)")
+                    updateTransferStatus("Aucune release publiée pour l'instant (v$currentVersion)")
                 }
                 is UpdateCheckResult.UpToDate -> {
-                    bottomPresentation?.laptopZoneView?.setLastTransfer("Déjà à jour (v${result.currentVersion})")
+                    updateTransferStatus("Déjà à jour (v${result.currentVersion})")
                 }
                 is UpdateCheckResult.Error -> {
-                    bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur mise à jour : ${result.message}")
+                    updateTransferStatus("Erreur mise à jour : ${result.message}")
                 }
                 is UpdateCheckResult.UpdateAvailable -> {
                     val apkUrl = result.release.apkDownloadUrl ?: return@launch
-                    bottomPresentation?.laptopZoneView?.setLastTransfer("Téléchargement de ${result.release.tagName}…")
+                    updateTransferStatus("Téléchargement de ${result.release.tagName}…")
                     val dest = File(File(cacheDir, "updates"), "diptyk-${result.release.tagName}.apk")
                     val downloaded = withContext(Dispatchers.IO) { updateChecker.downloadApk(apkUrl, dest) }
                     downloaded.onSuccess { apkFile ->
-                        bottomPresentation?.laptopZoneView?.setLastTransfer("Installation de ${result.release.tagName}…")
+                        updateTransferStatus("Installation de ${result.release.tagName}…")
                         runCatching { startActivity(AppUpdateChecker.buildInstallIntent(this@MainActivity, apkFile)) }
                             .onFailure { err ->
-                                bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur installeur : ${err.message}")
+                                updateTransferStatus("Erreur installeur : ${err.message}")
                             }
                     }.onFailure { err ->
-                        bottomPresentation?.laptopZoneView?.setLastTransfer("Téléchargement échoué : ${err.message}")
+                        updateTransferStatus("Téléchargement échoué : ${err.message}")
                     }
                 }
             }
@@ -276,7 +337,7 @@ class MainActivity : AppCompatActivity() {
             if (afterTransfer) delay(600)
             if (!storage.hasAccess()) {
                 diagnostics = "Accès requis · Outils → Dossiers de jeux"
-                bottomPresentation?.laptopZoneView?.setLastTransfer(diagnostics)
+                updateTransferStatus(diagnostics)
                 return@launch
             }
             val report = try {
@@ -284,7 +345,7 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.IO) { RomScanner(storage.roots()).scan() }
                 }
             } catch (_: SecurityException) {
-                bottomPresentation?.laptopZoneView?.setLastTransfer("Accès au stockage refusé")
+                updateTransferStatus("Accès au stockage refusé")
                 return@launch
             }
             diagnostics = report.roots.joinToString("\n") { root ->
@@ -299,14 +360,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 "${root.path} · $result"
             }
-            bottomPresentation?.laptopZoneView?.setLastTransfer(diagnostics)
+            updateTransferStatus(diagnostics)
             if (report.games != cachedGames || coverJob?.isActive != true) {
                 cachedGames = report.games
                 syncBottomLibrary()
                 coverJob?.cancel()
                 coverJob = uiScope?.launch {
                     coverFetcher.fetchMissingCovers(report.games) { game, _ ->
-                        runOnUiThread { bottomPresentation?.shelfView?.refreshCover(game) }
+                        runOnUiThread { activeShelfView?.refreshCover(game) }
                     }
                 }
             }
@@ -314,11 +375,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startWifiDropServer() {
+        val existing = wifiDropServer
+        if (existing != null && existing.isRunning) {
+            syncWifiDropUi()
+            return
+        }
         val server = WifiDropServer(
             port = WifiDropServer.DEFAULT_PORT,
             onFileReceived = { file, _ ->
                 runOnUiThread {
-                    bottomPresentation?.laptopZoneView?.setLastTransfer("Reçu : ${file.name}")
+                    updateTransferStatus("Reçu : ${file.name}")
                     rescanLibraryAsync(afterTransfer = true)
                 }
             },
@@ -326,84 +392,84 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             server.start()
             wifiDropServer = server
-            bottomPresentation?.laptopZoneView?.setServerState(
-                running = true,
-                ipv4 = LanAddressResolver.findLocalIpv4(this),
-                port = server.boundPort,
-                code = server.sessionCode,
-            )
+            syncWifiDropUi()
         }.onFailure { err ->
             server.stop()
             wifiDropServer = null
-            bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur serveur : ${err.message}")
+            updateTransferStatus("Erreur serveur : ${err.message}")
         }
     }
 
     private fun stopWifiDropServer() {
         wifiDropServer?.stop()
         wifiDropServer = null
-        bottomPresentation?.laptopZoneView?.setServerState(
-            running = false,
-            ipv4 = null,
-            port = WifiDropServer.DEFAULT_PORT,
-        )
+        syncWifiDropUi()
+    }
+
+    private fun syncWifiDropUi(laptop: LaptopZoneView? = activeLaptopZoneView) {
+        val existing = wifiDropServer
+        if (existing != null && existing.isRunning) {
+            laptop?.setServerState(
+                running = true,
+                ipv4 = LanAddressResolver.findLocalIpv4(this),
+                port = existing.boundPort,
+                code = existing.sessionCode,
+            )
+        } else {
+            laptop?.setServerState(
+                running = false,
+                ipv4 = null,
+                port = WifiDropServer.DEFAULT_PORT,
+            )
+        }
+    }
+
+    private fun updateTransferStatus(message: String) {
+        lastTransferMessage = message
+        activeLaptopZoneView?.setLastTransfer(message)
     }
 
     private fun syncBottomLibrary() {
+        val host = activeInteractionHost ?: return
+        syncInteractionLibrary(host)
+    }
+
+    private fun syncInteractionLibrary(host: InteractionSurfaceHost) {
         val counts = cachedGames.groupingBy { it.systemId }.eachCount()
-        bottomPresentation?.consoleSwitcherView?.setGameCounts(counts)
-        applyFilteredGames(launcherState.uiState.value.activeConsoleId)
+        host.consoleSwitcherView.setGameCounts(counts)
+        val consoleId = launcherState.uiState.value.activeConsoleId
+        lastAppliedConsoleId = consoleId
+        val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
+        host.shelfView.setGames(filtered)
     }
 
     private fun applyFilteredGames(consoleId: String) {
         val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
-        bottomPresentation?.shelfView?.setGames(filtered)
+        activeShelfView?.setGames(filtered)
     }
 
     private fun launchGame(game: GameEntry) {
-        bottomPresentation?.shelfView?.onStopRendering()
+        activeShelfView?.onStopRendering()
         EmulatorLauncher.launch(this, game).onSuccess {
             val now = System.currentTimeMillis()
             metadataStore.recordLaunch(game.id, now)
             activeSessionGameId = game.id
             activeSessionStartMs = now
         }.onFailure { err ->
-            bottomPresentation?.shelfView?.onStartRendering()
+            if (launcherState.uiState.value.activeZone == StudioZone.SHELF) {
+                activeShelfView?.onStartRendering()
+            }
             Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
         }
     }
 
     internal fun attachSecondaryDisplayIfAvailable() {
-        val secondary = SecondaryDisplaySelector.findSecondaryDisplay(displayManager)
-        if (secondary == null) {
-            detachSecondaryDisplay()
-            return
-        }
-        if (attachedDisplayId == secondary.displayId && bottomPresentation?.isShowing == true) {
-            return
-        }
-        detachSecondaryDisplay()
-        runCatching {
-            val presentation = BottomPresentation(
-                this,
-                secondary,
-                launcherState,
-                ::launchGame,
-                ::onSelectConsole,
-                ::onLaptopAction,
-                metadataStore,
-                ::rescanLibraryAsync,
-            )
-            presentation.show()
-            presentation.laptopZoneView?.setLastTransfer(diagnostics)
-            presentation.laptopZoneView?.setSwapScreensState(launcherSettings.swapScreens)
-            bottomPresentation = presentation
-            attachedDisplayId = secondary.displayId
-            syncBottomLibrary()
-            launcherState.setSecondaryDisplayConnected(true)
-        }.onFailure {
-            detachSecondaryDisplay()
-        }
+        reconcileDisplaySurfaces()
+    }
+
+    internal fun handleDisplayChanged(displayId: Int) {
+        if (displayId == Display.DEFAULT_DISPLAY || !isActivityStarted || isReconcilingDisplays) return
+        reconcileDisplaySurfaces()
     }
 
     internal fun handleDisplayRemoved(displayId: Int) {
@@ -412,10 +478,183 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun reconcileDisplaySurfaces() {
+        if (isReconcilingDisplays || isDestroyed) return
+        isReconcilingDisplays = true
+        try {
+            val secondary = if (isActivityStarted) {
+                SecondaryDisplaySelector.findSecondaryDisplay(displayManager)
+            } else {
+                null
+            }
+            val assignment = DisplaySwapPlanner.resolve(
+                swapScreens = launcherSettings.swapScreens,
+                secondaryDisplayAvailable = secondary != null,
+            )
+
+            val secondaryMatched = DisplaySwapPlanner.isSecondaryAlreadyMatched(
+                attachedDisplayId = attachedDisplayId,
+                attachedRole = attachedSecondaryRole,
+                isPresentationShowing = bottomPresentation?.isShowing == true,
+                targetDisplayId = secondary?.displayId,
+                targetRole = assignment.secondaryRole,
+            )
+            val primaryMatched = primaryRole == assignment.primaryRole && hasMountedPrimarySurface()
+
+            if (primaryMatched && secondaryMatched) {
+                return
+            }
+
+            activeInteractionHost?.let { host ->
+                if (!host.isDestroyed) {
+                    lastInteractionSnapshot = host.captureSnapshot()
+                }
+            }
+
+            // Phase 1: Tear down any mismatched surfaces FIRST so two InteractionSurfaceHosts
+            // (and their Filament renderers) are never alive at the same time.
+            if (!secondaryMatched) {
+                detachSecondaryDisplay()
+            }
+            if (!primaryMatched) {
+                teardownPrimarySurface()
+            }
+
+            // Phase 2: Mount primary surface for the resolved role if needed.
+            if (primaryRole != assignment.primaryRole || !hasMountedPrimarySurface()) {
+                mountPrimarySurface(assignment.primaryRole)
+            }
+
+            // Phase 3: Mount secondary presentation if activity is started and secondary exists.
+            if (isActivityStarted && secondary != null && assignment.secondaryRole != null) {
+                val stillMatched = DisplaySwapPlanner.isSecondaryAlreadyMatched(
+                    attachedDisplayId = attachedDisplayId,
+                    attachedRole = attachedSecondaryRole,
+                    isPresentationShowing = bottomPresentation?.isShowing == true,
+                    targetDisplayId = secondary.displayId,
+                    targetRole = assignment.secondaryRole,
+                )
+                if (!stillMatched) {
+                    attachSecondaryPresentation(secondary, assignment.secondaryRole)
+                }
+            }
+        } finally {
+            isReconcilingDisplays = false
+        }
+    }
+
+    private fun hasMountedPrimarySurface(): Boolean = when (primaryRole) {
+        DisplaySurfaceRole.STUDIO -> primaryStudioView != null && primaryContainer.childCount > 0
+        DisplaySurfaceRole.INTERACTION -> primaryInteractionHost?.isDestroyed == false && primaryContainer.childCount > 0
+        null -> false
+    }
+
+    private fun mountPrimarySurface(role: DisplaySurfaceRole) {
+        teardownPrimarySurface()
+        val match = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+        val ui = launcherState.uiState.value
+        when (role) {
+            DisplaySurfaceRole.STUDIO -> {
+                val studio = TopStudioView(this) { zone ->
+                    launcherState.selectZone(zone)
+                }
+                primaryStudioView = studio
+                primaryRole = DisplaySurfaceRole.STUDIO
+                primaryContainer.addView(studio, match)
+                studio.render(ui.activeConsoleId, ui.activeZone)
+            }
+            DisplaySurfaceRole.INTERACTION -> {
+                val host = InteractionSurfaceHost(
+                    context = this,
+                    initialConsoleId = ui.activeConsoleId,
+                    initialZone = ui.activeZone,
+                    callbacks = InteractionCallbacks(
+                        onLaunchGame = ::launchGame,
+                        onSelectConsole = ::onSelectConsole,
+                        onLaptopAction = ::onLaptopAction,
+                        metadataStore = metadataStore,
+                        onRescanLibrary = ::rescanLibraryAsync,
+                    ),
+                )
+                primaryInteractionHost = host
+                primaryRole = DisplaySurfaceRole.INTERACTION
+                primaryContainer.addView(host.rootView, match)
+                syncInteractionHost(host)
+                if (isActivityStarted) {
+                    host.onStart()
+                }
+            }
+        }
+    }
+
+    private fun teardownPrimarySurface() {
+        primaryInteractionHost?.let { host ->
+            if (!host.isDestroyed) {
+                lastInteractionSnapshot = host.captureSnapshot()
+            }
+            host.onDestroy()
+        }
+        primaryInteractionHost = null
+        primaryStudioView = null
+        primaryRole = null
+        primaryContainer.removeAllViews()
+    }
+
+    private fun attachSecondaryPresentation(secondary: Display, role: DisplaySurfaceRole) {
+        var created: BottomPresentation? = null
+        runCatching {
+            val presentation = BottomPresentation(
+                outerContext = this,
+                display = secondary,
+                launcherState = launcherState,
+                onLaunchGame = ::launchGame,
+                onSelectConsole = ::onSelectConsole,
+                onLaptopAction = ::onLaptopAction,
+                metadataStore = metadataStore,
+                onRescanLibrary = ::rescanLibraryAsync,
+                role = role,
+                onSelectZone = { zone -> launcherState.selectZone(zone) },
+            )
+            created = presentation
+            presentation.show()
+            bottomPresentation = presentation
+            attachedDisplayId = secondary.displayId
+            attachedSecondaryRole = role
+            presentation.interactionHost?.let(::syncInteractionHost)
+            val ui = launcherState.uiState.value
+            presentation.renderStudio(ui.activeConsoleId, ui.activeZone)
+            launcherState.setSecondaryDisplayConnected(true)
+        }.onFailure {
+            runCatching { created?.dismiss() }
+            detachSecondaryDisplay()
+        }
+    }
+
+    private fun syncInteractionHost(host: InteractionSurfaceHost) {
+        val ui = launcherState.uiState.value
+        host.showZone(ui.activeZone)
+        host.consoleSwitcherView.setActiveConsoleId(ui.activeConsoleId)
+        host.restoreSnapshot(lastInteractionSnapshot)
+        syncInteractionLibrary(host)
+        host.restoreShelfSelection(lastInteractionSnapshot.shelfSelectedIndex)
+        host.laptopZoneView.setSwapScreensState(launcherSettings.swapScreens)
+        syncWifiDropUi(host.laptopZoneView)
+        lastTransferMessage?.let { host.laptopZoneView.setLastTransfer(it) }
+    }
+
     private fun detachSecondaryDisplay() {
+        bottomPresentation?.interactionHost?.let { host ->
+            if (!host.isDestroyed) {
+                lastInteractionSnapshot = host.captureSnapshot()
+            }
+        }
         runCatching { bottomPresentation?.dismiss() }
         bottomPresentation = null
         attachedDisplayId = null
+        attachedSecondaryRole = null
         launcherState.setSecondaryDisplayConnected(false)
     }
 
