@@ -42,7 +42,7 @@ class InteractionSurfaceHost(
 ) {
     val shelfView: BottomShelfView = BottomShelfView(
         context,
-        CoverCache(File(context.cacheDir, "covers")),
+        CoverCache(File(context.cacheDir, "covers"), details = dev.diptyk.launcher.library.GameMetadataStore(context)::load),
         callbacks.onLaunchGame,
         callbacks.metadataStore,
         callbacks.onRescanLibrary,

@@ -6,6 +6,16 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import dev.diptyk.launcher.library.GameMetadata
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -58,11 +68,80 @@ object StudioAssetResolver {
     }
 }
 
+/** Glass corners in the original 1280 × 720 Cycles plates, in clockwise order. */
+internal object TvProjection {
+    fun corners(width: Int, height: Int, oled: Boolean): FloatArray {
+        val model = if (oled) floatArrayOf(165f, 260f, 497f, 263f, 500f, 466f, 173f, 453f)
+            else floatArrayOf(173f, 322f, 407f, 328f, 411f, 511f, 179f, 502f)
+        val scale = maxOf(width / 1280f, height / 720f)
+        val left = (width - 1280 * scale) / 2f
+        val top = (height - 720 * scale) / 2f
+        for (i in model.indices) model[i] = model[i] * scale + if (i % 2 == 0) left else top
+        return model
+    }
+}
+
 @SuppressLint("ViewConstructor")
 class TopStudioView(
     context: Context,
     private val onSelectZone: (StudioZone) -> Unit,
 ) : FrameLayout(context) {
+
+    internal var screenshotWorker: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+    private var screenshotJob: Job? = null
+    private var screenshot: Bitmap? = null
+    private var requestedImage: String? = null
+    private var oled = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = 234 }
+    private val transform = Matrix()
+
+    fun showGameScreenshot(metadata: GameMetadata?) {
+        val path = metadata?.localScreenshotPath
+        if (path == requestedImage && (screenshot != null || screenshotJob?.isActive == true)) return
+        screenshotJob?.cancel()
+        requestedImage = path
+        screenshot = null
+        invalidate()
+        if (path == null) return
+        screenshotJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            screenshot = withContext(screenshotWorker) { decodeScreenshot(File(path)) }
+            invalidate()
+        }
+    }
+
+    internal fun hasScreenshotVisible() = screenshot != null
+
+    private fun decodeScreenshot(file: File): Bitmap? {
+        return try {
+            if (!file.isAbsolute || !file.isFile || file.length() == 0L) return null
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, opts)
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+            opts.inSampleSize = ShelfWindow.sampleSize(opts.outWidth, opts.outHeight)
+            opts.inJustDecodeBounds = false
+            BitmapFactory.decodeFile(file.path, opts)
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val bitmap = screenshot ?: return
+        val source = floatArrayOf(0f, 0f, 16f, 0f, 16f, 9f, 0f, 9f)
+        val destination = TvProjection.corners(width, height, oled)
+        if (!transform.setPolyToPoly(source, 0, destination, 0, 4)) return
+        val saved = canvas.save()
+        canvas.concat(transform)
+        canvas.clipRect(0f, 0f, 16f, 9f)
+        canvas.drawColor(Color.BLACK)
+        val ratio = if (oled) 16f / 9f else 4f / 3f
+        val aspect = bitmap.width.toFloat() / bitmap.height
+        val w = 16f * minOf(1f, aspect / ratio)
+        val h = 9f * minOf(1f, ratio / aspect)
+        canvas.drawBitmap(bitmap, null, android.graphics.RectF(8f-w/2, 4.5f-h/2, 8f+w/2, 4.5f+h/2), paint)
+        canvas.restoreToCount(saved)
+    }
 
     private val backImage = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -108,6 +187,8 @@ class TopStudioView(
         val targetPath = StudioAssetResolver.resolveExisting(context.assets, consoleId, zone)
         if (targetPath == currentAssetPath) return
 
+        showGameScreenshot(null)
+        oled = SystemRegistry.byFolderName(consoleId)?.tvStyle == TvStyle.OLED
         val previousPath = currentAssetPath
         val nextBitmap = loadBitmap(targetPath)
         currentAssetPath = targetPath
@@ -148,6 +229,7 @@ class TopStudioView(
 
     override fun onDetachedFromWindow() {
         frontImage.animate().cancel()
+        showGameScreenshot(null)
         frontImage.setImageDrawable(null)
         backImage.setImageDrawable(null)
         bitmapCache.values.forEach { if (!it.isRecycled) it.recycle() }
