@@ -172,17 +172,17 @@ class BottomShelfView(
             LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
         ).apply {
-            bottomMargin = 82
+            bottomMargin = (48 * resources.displayMetrics.density).toInt() + 24
             marginStart = 48
             marginEnd = 48
         }
         addView(titleView, titleLp)
 
-        setOnTouchListener { _, e -> handleTouch(e) }
+        isClickable = true
         refreshFilterTabs()
     }
 
-    private fun handleTouch(e: MotionEvent): Boolean {
+    override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.action) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false
@@ -202,10 +202,12 @@ class BottomShelfView(
                 lastX = e.x; lastY = e.y
                 return true
             }
+            MotionEvent.ACTION_CANCEL -> {
+                controller.snapToSelected()
+                return true
+            }
             MotionEvent.ACTION_UP -> {
                 if (!moved) {
-                    controller.toggleInspect()
-                    refreshFooter()
                     performClick()
                 } else if (!controller.isInspecting) {
                     controller.snapToSelected()
@@ -224,6 +226,7 @@ class BottomShelfView(
 
     override fun performClick(): Boolean {
         super.performClick()
+        toggleInspect()
         return true
     }
 
@@ -388,7 +391,7 @@ class BottomShelfView(
                 ShelfFilterMode.RECENTS -> strings.getString(R.string.shelf_hint_recent)
                 ShelfFilterMode.ALL -> strings.getString(R.string.shelf_hint)
             }
-            renderPromptItems(listOf(ButtonGlyph("L2/R2", 0xFFFAFAFA.toInt()) to strings.getString(R.string.shelf_filter)))
+            renderPromptItems(listOf(ButtonGlyph("L2/R2", 0xFFFAFAFA.toInt()) to R.string.shelf_filter))
             return
         }
         val spec = SystemRegistry.specFor(game.systemId)
@@ -404,22 +407,27 @@ class BottomShelfView(
         val glyphs = ButtonGlyphs.forSystem(game.systemId)
         val prompts = if (controller.isInspecting) {
             listOf(
-                glyphs.back to strings.getString(R.string.shelf_put_back),
-                glyphs.play to strings.getString(R.string.shelf_play),
+                glyphs.back to R.string.shelf_put_back,
+                glyphs.play to R.string.shelf_play,
             )
         } else {
             listOf(
-                glyphs.favorite to strings.getString(R.string.shelf_favorite),
-                glyphs.inspect to strings.getString(R.string.shelf_inspect),
-                glyphs.play to strings.getString(R.string.shelf_play),
+                glyphs.favorite to R.string.shelf_favorite,
+                glyphs.inspect to R.string.shelf_inspect,
+                glyphs.play to R.string.shelf_play,
             )
         }
         renderPromptItems(prompts)
     }
 
-    private fun renderPromptItems(items: List<Pair<ButtonGlyph, String>>) {
+    private var displayedPrompts = emptyList<Pair<ButtonGlyph, Int>>()
+
+    private fun renderPromptItems(items: List<Pair<ButtonGlyph, Int>>) {
+        if (items == displayedPrompts) return
+        displayedPrompts = items
         promptRow.removeAllViews()
-        items.forEachIndexed { index, (glyph, label) ->
+        items.forEach { (glyph, action) ->
+            val label = strings.getString(action)
             val isPill = glyph.symbol.length > 1
             val badge = TextView(context).apply {
                 text = glyph.symbol
@@ -442,7 +450,6 @@ class BottomShelfView(
                 if (isPill) LinearLayout.LayoutParams.WRAP_CONTENT else 24,
                 24,
             ).apply {
-                marginStart = if (index == 0) 0 else 18
                 marginEnd = 7
             }
             val textView = TextView(context).apply {
@@ -450,8 +457,26 @@ class BottomShelfView(
                 textSize = 11f
                 setTextColor(Color.parseColor("#CCFFFFFF"))
             }
-            promptRow.addView(badge, badgeLp)
-            promptRow.addView(textView)
+            val control = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                contentDescription = label
+                minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                minimumWidth = minimumHeight
+                setPadding(12, 0, 12, 0)
+                addView(badge, badgeLp)
+                addView(textView)
+                setOnClickListener {
+                    when (action) {
+                        R.string.shelf_filter -> cycleFilter(1)
+                        R.string.shelf_favorite -> toggleSelectedFavorite()
+                        R.string.shelf_play -> launchSelected()
+                        R.string.shelf_put_back -> exitInspect()
+                        R.string.shelf_inspect -> toggleInspect()
+                    }
+                }
+            }
+            promptRow.addView(control)
         }
     }
 }

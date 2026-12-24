@@ -201,11 +201,11 @@ class ConsoleSwitcherView(
         footer.addView(controls, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
-        setOnTouchListener { _, e -> handleTouch(e) }
+        isClickable = true
         refreshChrome()
     }
 
-    private fun handleTouch(e: MotionEvent): Boolean {
+    override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.action) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; moved = false
@@ -219,9 +219,12 @@ class ConsoleSwitcherView(
                 lastX = e.x
                 return true
             }
+            MotionEvent.ACTION_CANCEL -> {
+                controller.snapToSelected()
+                return true
+            }
             MotionEvent.ACTION_UP -> {
                 if (!moved) {
-                    confirmSelection()
                     performClick()
                 } else {
                     controller.snapToSelected()
@@ -235,6 +238,7 @@ class ConsoleSwitcherView(
 
     override fun performClick(): Boolean {
         super.performClick()
+        confirmSelection()
         return true
     }
 
