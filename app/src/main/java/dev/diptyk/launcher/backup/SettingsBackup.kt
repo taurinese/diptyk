@@ -7,6 +7,7 @@ import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.state.ConsolePreferences
+import dev.diptyk.launcher.state.ShelfStateStore
 import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import org.json.JSONArray
@@ -67,7 +68,7 @@ class SettingsBackup internal constructor(
                 val serialized = serializeLocalValue(kind, rawValue) ?: continue
                 storeJson.put(key, serialized)
             }
-            if (storeName != LaunchOverrideStore.DEFAULT_PREFS_NAME || storeJson.length() != 0) {
+            if (storeName !in setOf(LaunchOverrideStore.DEFAULT_PREFS_NAME, ShelfStateStore.DEFAULT_PREFS_NAME) || storeJson.length() != 0) {
                 preferencesJson.put(storeName, storeJson)
             }
         }
@@ -239,7 +240,7 @@ class SettingsBackup internal constructor(
             PrefValue.Bool(raw)
         }
 
-        ValueKind.OVERRIDE, ValueKind.FILTER -> {
+        ValueKind.GAME_ID, ValueKind.OVERRIDE, ValueKind.FILTER -> {
             val value = serializeLocalValue(kind, raw) as? String
                 ?: throw SettingsBackupException("Invalid preference for $storeName.$key")
             PrefValue.Str(value)
@@ -292,6 +293,7 @@ class SettingsBackup internal constructor(
 
     private fun serializeLocalValue(kind: ValueKind, raw: Any?): Any? = when (kind) {
         ValueKind.BOOL -> raw as? Boolean
+        ValueKind.GAME_ID -> (raw as? String)?.takeIf(::isValidGameId)
         ValueKind.FILTER -> (raw as? String)?.takeIf { value -> ShelfFilterMode.entries.any { it.name == value } }
         ValueKind.OVERRIDE -> (raw as? String)?.takeIf {
             when (val target = LaunchOverrideStore.decode(it)) {
@@ -323,6 +325,7 @@ class SettingsBackup internal constructor(
         CONSOLE_ID,
         NON_NEGATIVE_LONG,
         GAME_STATUS,
+        GAME_ID,
         GAME_ID_SET,
     }
 
@@ -408,6 +411,14 @@ class SettingsBackup internal constructor(
                 when (key) {
                     KEY_SWAP_SCREENS -> ValueKind.BOOL
                     "shelf_filter" -> ValueKind.FILTER
+                    else -> null
+                }
+            },
+            ShelfStateStore.DEFAULT_PREFS_NAME to StoreSpec { key ->
+                if (SystemRegistry.byFolderName(key.substringAfter(':', "")) == null) null
+                else when (key.substringBefore(':')) {
+                    "filter" -> ValueKind.FILTER
+                    "selected_game" -> ValueKind.GAME_ID
                     else -> null
                 }
             },

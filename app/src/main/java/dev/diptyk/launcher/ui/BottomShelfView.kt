@@ -41,6 +41,8 @@ class BottomShelfView(
         private set
 
     private var allConsoleGames: List<GameEntry> = emptyList()
+    private var pendingSelectedGameId: String? = null
+    private var touchStartSelectedId: String? = null
     private val filterTabs = mutableMapOf<ShelfFilterMode, TextView>()
 
     private val surfaceView = SurfaceView(context).apply {
@@ -89,6 +91,8 @@ class BottomShelfView(
     }
 
     var onBrowse: () -> Unit = {}
+    var onFilterModeChanged: (ShelfFilterMode) -> Unit = {}
+    var onSelectionChanged: (GameEntry?) -> Unit = {}
     private var downX = 0f
     private var downY = 0f
     private var lastX = 0f
@@ -182,6 +186,7 @@ class BottomShelfView(
         when (e.action) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false
+                touchStartSelectedId = controller.selectedGame?.id
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -204,7 +209,12 @@ class BottomShelfView(
                     performClick()
                 } else if (!controller.isInspecting) {
                     controller.snapToSelected()
+                    pendingSelectedGameId = null
                     refreshFooter()
+                    val current = controller.selectedGame
+                    if (current != null && current.id != touchStartSelectedId) {
+                        onSelectionChanged(current)
+                    }
                 }
                 return true
             }
@@ -218,15 +228,44 @@ class BottomShelfView(
     }
 
     fun setGames(games: List<GameEntry>) {
+        val preferredId = controller.selectedGame?.id ?: pendingSelectedGameId
         allConsoleGames = games
-        applyFilterAndRebuild()
+        applyFilterAndRebuild(preferredGameId = preferredId, resetToFirstIfMissing = false)
+    }
+
+    fun restoreState(
+        mode: ShelfFilterMode,
+        selectedGameId: String?,
+        games: List<GameEntry>,
+    ) {
+        filterMode = mode
+        refreshFilterTabs()
+        allConsoleGames = games
+        applyFilterAndRebuild(preferredGameId = selectedGameId, resetToFirstIfMissing = true)
     }
 
     fun setFilterMode(mode: ShelfFilterMode) {
         if (filterMode == mode) return
+        val preferredId = controller.selectedGame?.id ?: pendingSelectedGameId
         filterMode = mode
         refreshFilterTabs()
-        applyFilterAndRebuild()
+        applyFilterAndRebuild(preferredGameId = preferredId, resetToFirstIfMissing = true)
+        onFilterModeChanged(mode)
+        controller.selectedGame?.let(onSelectionChanged)
+    }
+
+    fun selectGameById(gameId: String, notify: Boolean = true): Boolean {
+        val idx = controller.games.indexOfFirst { it.id == gameId }
+        if (idx < 0) return false
+        val previousId = controller.selectedGame?.id
+        controller.selectIndex(idx)
+        pendingSelectedGameId = null
+        refreshFooter()
+        val current = controller.selectedGame
+        if (notify && current != null && current.id != previousId) {
+            onSelectionChanged(current)
+        }
+        return true
     }
 
     fun cycleFilter(delta: Int) {
@@ -240,7 +279,8 @@ class BottomShelfView(
         val game = controller.selectedGame ?: return
         store.toggleFavorite(game.id)
         if (filterMode == ShelfFilterMode.FAVORITES) {
-            applyFilterAndRebuild()
+            applyFilterAndRebuild(preferredGameId = null, resetToFirstIfMissing = false)
+            controller.selectedGame?.let(onSelectionChanged)
         } else {
             refreshFooter()
         }
@@ -252,15 +292,22 @@ class BottomShelfView(
 
     fun refreshMetadata() {
         if (filterMode != ShelfFilterMode.ALL) {
-            applyFilterAndRebuild()
+            val preferredId = controller.selectedGame?.id ?: pendingSelectedGameId
+            applyFilterAndRebuild(preferredGameId = preferredId, resetToFirstIfMissing = false)
         } else {
             refreshFooter()
         }
     }
 
     fun step(delta: Int) {
+        val previousId = controller.selectedGame?.id
         controller.step(delta)
+        pendingSelectedGameId = null
         refreshFooter()
+        val current = controller.selectedGame
+        if (current != null && current.id != previousId) {
+            onSelectionChanged(current)
+        }
     }
 
     fun toggleInspect() {
@@ -292,9 +339,24 @@ class BottomShelfView(
         filamentRenderer.destroy()
     }
 
-    private fun applyFilterAndRebuild() {
+    private fun applyFilterAndRebuild(
+        preferredGameId: String? = null,
+        resetToFirstIfMissing: Boolean = false,
+    ) {
         val visible = ShelfFilter.apply(allConsoleGames, filterMode, metadataStore)
         controller.setGames(visible)
+        val preservedIndex = preferredGameId?.let { id -> visible.indexOfFirst { it.id == id } } ?: -1
+        if (preservedIndex >= 0) {
+            controller.selectIndex(preservedIndex)
+            pendingSelectedGameId = null
+        } else if (visible.isEmpty()) {
+            pendingSelectedGameId = preferredGameId
+        } else {
+            if (resetToFirstIfMissing) {
+                controller.selectIndex(0)
+            }
+            pendingSelectedGameId = preferredGameId?.takeIf { id -> allConsoleGames.any { it.id == id } }
+        }
         filamentRenderer.rebuildCases(visible)
         refreshFooter()
     }
