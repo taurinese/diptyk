@@ -558,6 +558,46 @@ class SettingsBackupTest {
         assertEquals(original.copy(localScreenshotPath = "/device/local.png", coverOverridePath = null), store.load(id))
     }
 
+    @Test
+    fun rejectsDuplicateMembersBeforeWritingEvenWhenEscaped() {
+        val ctx = context()
+        val backup = SettingsBackup(ctx)
+        ConsolePreferences(ctx).saveActiveConsoleId("gc")
+        val store = """{"active_console_id":"gba"}"""
+        val documents = listOf(
+            """{"diptyk_launcher_prefs":$store,"diptyk_launcher_prefs":$store}""",
+            """{"diptyk_launcher_prefs":{"active_console_id":"gc","active_console_\u0069d":"gba"}}""",
+        )
+        for (prefs in documents) {
+            assertThrowsBackupException {
+                backup.importJson("""{"format":"diptyk-settings-backup","schemaVersion":1,"preferences":$prefs}""")
+            }
+            assertEquals("gc", ConsolePreferences(ctx).loadActiveConsoleId())
+        }
+    }
+
+    @Test
+    fun rejectsUnexpectedNestingAsAValidationError() {
+        val backup = SettingsBackup(context())
+        val nested = "[".repeat(12_000) + "]".repeat(12_000)
+        assertThrowsBackupException {
+            backup.importJson("""{"format":"diptyk-settings-backup","schemaVersion":1,"preferences":$nested}""")
+        }
+    }
+
+    @Test
+    fun preservesQuotedBracesAndLargeIntegersExactly() {
+        val ctx = context()
+        val backup = SettingsBackup(ctx)
+        val prefs = ctx.getSharedPreferences(LibraryMetadataStore.DEFAULT_PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "last_played:gc:é [a] {b} \"quote\" \\"
+        prefs.edit().putLong(key, Long.MAX_VALUE).commit()
+        val json = backup.exportJson()
+        prefs.edit().remove(key).commit()
+        backup.importJson(json)
+        assertEquals(Long.MAX_VALUE, prefs.getLong(key, 0L))
+    }
+
     private fun assertThrowsBackupException(
         message: String = "Expected SettingsBackupException",
         block: () -> Unit,
