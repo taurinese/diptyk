@@ -41,6 +41,29 @@ class LibraryIndexTest {
     }
 
     @Test
+    fun playlistRefreshRestoresDiscIdsWhenAReferenceBreaksAndRegroupsAfterRepair() = runBlocking {
+        val root = tmp.newFolder("roms")
+        val roots = listOf(root)
+        val one = rom(root, "psx/One.chd")
+        val two = rom(root, "psx/Two.chd")
+        rom(root, "psx/Unrelated.chd")
+        val index = LibraryIndex(open())
+        val original = index.refresh(roots).games
+        val list = rom(root, "psx/Set.m3u").apply { writeText("One.chd\nTwo.chd") }
+        val grouped = index.refresh(roots).games
+        assertEquals(listOf("psx:Set", "psx:Unrelated"), grouped.map { it.id })
+        assertEquals(list, grouped.first().romFile)
+        assertEquals(grouped, index.cached(roots))
+        list.writeText("One.chd\nBad.chd")
+        assertEquals(original, index.refresh(roots).games)
+        assertEquals(original, index.cached(roots))
+        list.writeText("One.chd\nTwo.chd")
+        assertEquals(grouped, index.refresh(roots).games)
+        assertEquals("fixture", one.readText())
+        assertEquals("fixture", two.readText())
+    }
+
+    @Test
     fun cachedSnapshotSurvivesProcessRestartWithNoExternalIoAndMatchesOnlyConfiguredRoots() = runBlocking {
         val internal = tmp.newFolder("internal")
         val card = tmp.newFolder("card")
