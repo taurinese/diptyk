@@ -71,4 +71,11 @@
     <string name="backup_title">Sauvegarde</string>
     <string name="backup_description">Exporter ou restaurer les réglages et préférences de jeu</string>
     <string name="backup_badge">JSON</string>
+    <string name="resume_title">Dernier jeu</string>
+    <string name="resume_description">Relancer dans l’émulateur sélectionné</string>
+    <string name="resume_badge">JOUER</string>
+    <string name="resume_success">Lancement de %1$s</string>
+    <string name="resume_failed">Impossible de relancer %1$s</string>
+    <string name="resume_missing">Jeu introuvable · %1$s</string>
+    <string name="resume_empty">Aucun jeu récent</string>
 </resources>

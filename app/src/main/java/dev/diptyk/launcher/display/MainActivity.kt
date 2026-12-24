@@ -1,6 +1,11 @@
 package dev.diptyk.launcher.display
 
 import android.content.Context
+import dev.diptyk.launcher.R
+import dev.diptyk.launcher.state.PlaySessionStore
+import dev.diptyk.launcher.state.ResumeResolution
+import dev.diptyk.launcher.state.SessionClock
+import dev.diptyk.launcher.state.SessionFinishResult
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -79,8 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var primaryStudioView: TopStudioView? = null
     private var primaryInteractionHost: InteractionSurfaceHost? = null
 
-    private var activeSessionGameId: String? = null
-    private var activeSessionStartMs: Long = 0L
+    private val playSessionStore by lazy { PlaySessionStore(this, clock = sessionClockFactory(this)) }
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
@@ -182,13 +186,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val gameId = activeSessionGameId
-        if (gameId != null && activeSessionStartMs > 0L) {
-            val elapsed = System.currentTimeMillis() - activeSessionStartMs
-            metadataStore.addPlaytime(gameId, elapsed)
-            activeSessionGameId = null
-            activeSessionStartMs = 0L
-            activeShelfView?.refreshMetadata()
+        when (val finished = playSessionStore.finishActiveSession()) {
+            is SessionFinishResult.Completed -> {
+                metadataStore.addPlaytime(finished.gameId, finished.estimatedDurationMs)
+                activeShelfView?.refreshMetadata()
+            }
+            is SessionFinishResult.Discarded,
+            SessionFinishResult.None -> Unit
         }
     }
 
@@ -285,8 +289,40 @@ class MainActivity : AppCompatActivity() {
         launcherState.selectConsole(consoleId)
     }
 
+    private fun resumeLastGame() {
+        when (val resolution = playSessionStore.resolveLastGame(cachedGames, metadataStore)) {
+            is ResumeResolution.Ready -> {
+                val game = resolution.game
+                val consoleId = game.systemId.folderName
+                if (launchGame(game)) {
+                    shelfStateStore.saveSelectedGameId(consoleId, game.id)
+                    if (launcherState.uiState.value.activeConsoleId == consoleId) {
+                        activeShelfView?.refreshMetadata()
+                        activeShelfView?.selectGameById(game.id, notify = false)
+                    } else {
+                        onSelectConsole(consoleId)
+                    }
+                    updateTransferStatus(getString(R.string.resume_success, game.title))
+                } else {
+                    updateTransferStatus(getString(R.string.resume_failed, game.title))
+                }
+            }
+            is ResumeResolution.MissingRom -> {
+                val msg = getString(R.string.resume_missing, resolution.lastPlayed.title)
+                updateTransferStatus(msg)
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            ResumeResolution.None -> {
+                val msg = getString(R.string.resume_empty)
+                updateTransferStatus(msg)
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
+            LaptopAction.RESUME -> resumeLastGame()
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
             LaptopAction.LANGUAGE -> dev.diptyk.launcher.state.LauncherLanguage.showPicker(this)
             LaptopAction.BACKUP -> backups.show(activeShelfView?.filterMode ?: lastInteractionSnapshot.shelfFilterMode)
@@ -513,19 +549,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchGame(game: GameEntry) {
+    private fun launchGame(game: GameEntry): Boolean {
         activeShelfView?.onStopRendering()
+        var launched = false
         EmulatorLauncher.launch(this, game).onSuccess {
-            val now = System.currentTimeMillis()
-            metadataStore.recordLaunch(game.id, now)
-            activeSessionGameId = game.id
-            activeSessionStartMs = now
+            val session = playSessionStore.startSession(game)
+            metadataStore.recordLaunch(game.id, session.startedWallMs)
+            launched = true
         }.onFailure { err ->
             if (launcherState.uiState.value.activeZone == StudioZone.SHELF) {
                 activeShelfView?.onStartRendering()
             }
             Toast.makeText(this, err.message ?: "Emulator launch failed", Toast.LENGTH_SHORT).show()
         }
+        return launched
     }
 
     internal fun attachSecondaryDisplayIfAvailable() {
@@ -637,7 +674,7 @@ class MainActivity : AppCompatActivity() {
                     initialConsoleId = ui.activeConsoleId,
                     initialZone = ui.activeZone,
                     callbacks = InteractionCallbacks(
-                        onLaunchGame = ::launchGame,
+                        onLaunchGame = { launchGame(it) },
                         onSelectConsole = ::onSelectConsole,
                         onLaptopAction = ::onLaptopAction,
                         metadataStore = metadataStore,
@@ -675,7 +712,7 @@ class MainActivity : AppCompatActivity() {
                 outerContext = this,
                 display = secondary,
                 launcherState = launcherState,
-                onLaunchGame = ::launchGame,
+                onLaunchGame = { launchGame(it) },
                 onSelectConsole = ::onSelectConsole,
                 onLaptopAction = ::onLaptopAction,
                 metadataStore = metadataStore,
@@ -740,5 +777,8 @@ class MainActivity : AppCompatActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    }
+    companion object {
+        internal var sessionClockFactory: (Context) -> SessionClock = { SessionClock.system(it) }
     }
 }
