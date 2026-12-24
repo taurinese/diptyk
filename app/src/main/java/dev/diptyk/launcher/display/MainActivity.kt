@@ -275,6 +275,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
+            LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
             LaptopAction.STORAGE -> storage.edit(this) { rescanLibraryAsync() }
             LaptopAction.WIFI_DROP -> when {
                 wifiDropServer?.isRunning == true -> stopWifiDropServer()
