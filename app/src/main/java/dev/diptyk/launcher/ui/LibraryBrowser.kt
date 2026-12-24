@@ -47,6 +47,9 @@ class LibraryBrowser internal constructor(
     constructor(context: Context, games: List<GameEntry>, metadata: LibraryMetadataStore, onChoose: (GameEntry) -> Unit) :
         this(context, games, metadata, onChoose, Dispatchers.Default)
 
+    var onMetadataChanged: (String) -> Unit = {}
+    private val overrides = dev.diptyk.launcher.library.GameMetadataStore(context)
+    private var editor: GameMetadataEditorDialog? = null
     private val progress = GameProgressStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val index by lazy { scope.async(worker) { LibraryBrowserIndex(games, metadata, progress) } }
@@ -167,6 +170,7 @@ class LibraryBrowser internal constructor(
     }
 
     override fun onStop() {
+        editor?.dismiss()
         menu?.dismiss()
         scope.cancel()
         super.onStop()
@@ -222,6 +226,7 @@ class LibraryBrowser internal constructor(
             if (favorite) tr("Retirer des favoris", "Remove favorite") else tr("Ajouter aux favoris", "Add favorite"),
             tr("Progression", "Progress"),
             "Collections",
+            tr("Modifier la fiche", "Edit game details"),
         )
         options(game.title, actions) { selected ->
             when (selected) {
@@ -234,6 +239,14 @@ class LibraryBrowser internal constructor(
                     }
                 }
                 2 -> collections(game)
+                3 -> {
+                    editor = GameMetadataEditorDialog(context, game.id, game.title, overrides.load(game.id))
+                    editor?.show(onSave = { details ->
+                        overrides.save(game.id, details)
+                        onMetadataChanged(game.id)
+                        dismiss()
+                    })
+                }
             }
         }
     }

@@ -89,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
     private var attachedSecondaryRole: DisplaySurfaceRole? = null
+    private val gameDetails by lazy { dev.diptyk.launcher.library.GameMetadataStore(this) }
+    private var sourceGames: List<GameEntry> = emptyList()
     private var cachedGames: List<GameEntry> = emptyList()
     private var lastAppliedConsoleId: String? = null
     private var wifiDropServer: WifiDropServer? = null
@@ -279,6 +281,10 @@ class MainActivity : AppCompatActivity() {
             launcherState.selectZone(StudioZone.SHELF)
             applyFilteredGames(console, restoreConsoleState = true)
         }.apply {
+            onMetadataChanged = { id ->
+                applyLibraryGames(sourceGames)
+                cachedGames.firstOrNull { it.id == id }?.let { activeShelfView?.refreshCover(it) }
+            }
             setOnDismissListener { activeShelfView?.refreshMetadata() }
             show()
         }
@@ -444,7 +450,7 @@ class MainActivity : AppCompatActivity() {
                 "${root.path} · $result"
             }
             updateTransferStatus(diagnostics)
-            if (report.games != cachedGames || coverJob?.isActive != true) {
+            if (report.games != sourceGames || coverJob?.isActive != true) {
                 applyLibraryGames(report.games)
                 coverJob?.cancel()
                 coverJob = uiScope?.launch {
@@ -512,7 +518,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     internal fun applyLibraryGames(games: List<GameEntry>) {
-        cachedGames = games
+        sourceGames = games
+        cachedGames = gameDetails.applyTitles(games)
         syncBottomLibrary()
     }
 
