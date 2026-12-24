@@ -34,6 +34,7 @@ class ButtonGlyphsTest {
             SystemId.DREAMCAST,
             SystemId.MEGADRIVE,
             SystemId.SATURN,
+            SystemId.MASTERSYSTEM,
         )
         systems.forEach { systemId ->
             val set = ButtonGlyphs.forSystem(systemId)
@@ -42,6 +43,22 @@ class ButtonGlyphsTest {
             assertEquals("A", set.play.symbol)
             assertEquals("B", set.back.symbol)
         }
+    }
+
+    @Test
+    fun `maps SNK NEC and Arcade groups to the neutral monochrome glyph set`() {
+        val neutral = ButtonGlyphs.forBrand(Brand.NINTENDO)
+
+        listOf(Brand.SNK, Brand.NEC, Brand.ARCADE).forEach { brand ->
+            assertEquals("Brand $brand must use neutral prompts", neutral, ButtonGlyphs.forBrand(brand))
+        }
+
+        listOf(SystemId.NEOGEO, SystemId.PCENGINE, SystemId.ARCADE).forEach { systemId ->
+            assertEquals(neutral, ButtonGlyphs.forSystem(systemId))
+        }
+
+        // Sony stays on its own geometric set so the mapping did not collapse
+        assertNotEquals(neutral, ButtonGlyphs.forBrand(Brand.SONY))
     }
 
     @Test

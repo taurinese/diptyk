@@ -15,7 +15,8 @@ data class ConsolePose(
 
 /**
  * Pure deterministic controller for the brand-grouped horizontal 3D console carousel on Display 4.
- * Strictly groups the 18 emulated consoles by brand (Nintendo, Sony, Sega).
+ * Strictly groups the 22 emulated systems by [Brand]: Nintendo, Sony, Sega, SNK,
+ * NEC and the multi-vendor Arcade group.
  */
 class ConsoleCarouselController {
 

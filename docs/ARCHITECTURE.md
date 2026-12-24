@@ -40,3 +40,6 @@ The camera stays near the origin while a ring of nine reusable slots follows the
 
 ## Local index
 Room 2.6.1 (AndroidX, Apache-2.0) manages a rebuildable SQLite index. The compiler runs only during the build. Read a snapshot for exactly the selected folders, then walk storage off the UI thread and update only changed rows in one transaction. Explicit migrations keep the snapshot. Favorites and user decisions stay outside the file cache.
+
+## Additional platforms
+Master System, Neo Geo, PC Engine and Arcade use original neutral GLB models and share an existing CRT studio until dedicated renders are available. Run `python3 tools/generate_neutral_glb.py --check` to verify the generated assets. Arcade is a platform group rather than a manufacturer. Neo Geo and Arcade share FBNeo but use separate folders and cases.

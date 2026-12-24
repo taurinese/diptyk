@@ -95,7 +95,7 @@ class ConsoleSwitcherView(
         setBackgroundColor(Color.parseColor("#06070A"))
         addView(surfaceView)
 
-        // Minimalist top brand switcher bar (Nintendo · Sony · Sega)
+        // Minimalist top brand switcher bar (Nintendo · Sony · Sega · SNK · NEC · Arcade)
         val topBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.parseColor("#DD06070A"), Color.TRANSPARENT),

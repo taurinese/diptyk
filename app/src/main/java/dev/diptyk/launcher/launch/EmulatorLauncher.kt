@@ -6,8 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.RetroArchProfile
 import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.library.SystemSpec
 import java.io.File
 
 object EmulatorLauncher {
@@ -15,9 +17,23 @@ object EmulatorLauncher {
     const val PKG_MOONLIGHT = "com.limelight"
     const val PKG_OBTAINIUM = "dev.imranr.obtainium"
 
-    private const val RETROARCH_PKG = "com.retroarch.aarch64"
-    private const val RETROARCH_CFG = "/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
-    private const val RETROARCH_CORES_DIR = "/data/user/0/com.retroarch.aarch64/cores"
+    /**
+     * RetroArch resolves `LIBRETRO` as an absolute path inside its private `cores/`
+     * directory and expects the shared config/IME extras of `RetroActivityFuture`.
+     * Launch profiles carry those defaults per system so the core can never be empty.
+     */
+    private fun retroArchIntent(spec: SystemSpec, romPath: String): Intent {
+        val profile = requireNotNull(spec.retroArch) {
+            "Missing RetroArch launch profile for ${spec.id}"
+        }
+        return Intent(Intent.ACTION_MAIN).apply {
+            component = ComponentName(RetroArchProfile.PACKAGE, RetroArchProfile.ACTIVITY)
+            putExtra("ROM", romPath)
+            putExtra("LIBRETRO", profile.corePath)
+            putExtra("CONFIGFILE", profile.configFile)
+            putExtra("IME", profile.ime)
+        }
+    }
 
     fun buildIntent(context: Context, game: GameEntry): Intent {
         val spec = SystemRegistry.specFor(game.systemId)
@@ -64,13 +80,9 @@ object EmulatorLauncher {
                 `package` = spec.emulatorPackage
                 setDataAndType(romUri, "*/*")
             }
-            else -> Intent(Intent.ACTION_MAIN).apply {
-                component = ComponentName(RETROARCH_PKG, "com.retroarch.browser.retroactivity.RetroActivityFuture")
-                putExtra("ROM", romPath)
-                putExtra("LIBRETRO", "$RETROARCH_CORES_DIR/${spec.libretroCore.orEmpty()}")
-                putExtra("CONFIGFILE", RETROARCH_CFG)
-                putExtra("IME", "com.android.inputmethod.latin/.LatinIME")
-            }
+            SystemId.SNES, SystemId.NES, SystemId.GBA, SystemId.GBC, SystemId.GB, SystemId.N64,
+            SystemId.MEGADRIVE, SystemId.SATURN, SystemId.MASTERSYSTEM, SystemId.NEOGEO,
+            SystemId.PCENGINE, SystemId.ARCADE -> retroArchIntent(spec, romPath)
         }
 
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)

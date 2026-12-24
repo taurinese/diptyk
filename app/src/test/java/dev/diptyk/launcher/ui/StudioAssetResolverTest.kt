@@ -51,6 +51,29 @@ class StudioAssetResolverTest {
     }
 
     @Test
+    fun `systems declaring a generic fallback never resolve a per-system render`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val assets = context.assets
+        val retro = listOf("mastersystem", "neogeo", "pcengine", "arcade")
+
+        val expected = mapOf(
+            StudioZone.TV to "studio/gc_tv.webp",
+            StudioZone.SHELF to "studio/gc_shelf.webp",
+            StudioZone.PC to "studio/gc_pc.webp",
+        )
+
+        for (consoleId in retro) {
+            for (zone in StudioZone.entries) {
+                assertEquals(
+                    "$consoleId / $zone must use the documented neutral plate",
+                    expected.getValue(zone),
+                    StudioAssetResolver.resolveExisting(assets, consoleId, zone),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `TopStudioView switches cleanly between CRT and OLED studio variants`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val view = TopStudioView(context) {}
