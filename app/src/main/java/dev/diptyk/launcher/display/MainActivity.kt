@@ -345,7 +345,7 @@ class MainActivity : AppCompatActivity() {
                 val system = dev.diptyk.launcher.library.SystemRegistry.byFolderName(launcherState.uiState.value.activeConsoleId) ?: return
                 val game = activeShelfView?.controller?.selectedGame
                 val labels = listOfNotNull(system.displayName, game?.title).toTypedArray()
-                android.app.AlertDialog.Builder(this).setTitle("Émulateur")
+                android.app.AlertDialog.Builder(this).setTitle(getString(R.string.select_emulator))
                     .setItems(labels) { _, i ->
                         dev.diptyk.launcher.launch.EmulatorSettingsDialog(this, system.id, game.takeIf { i == 1 }).show()
                     }.show()
@@ -359,19 +359,19 @@ class MainActivity : AppCompatActivity() {
             LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
             LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
             LaptopAction.RESCAN_LIBRARY -> {
-                updateTransferStatus("Analyse des dossiers…")
+                updateTransferStatus(getString(R.string.folder_scan))
                 rescanLibraryAsync()
             }
             LaptopAction.HOME_LAUNCHER -> {
                 runCatching {
                     startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.onFailure {
-                    Toast.makeText(this, "Impossible d'ouvrir les paramètres Accueil", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.home_unavailable), Toast.LENGTH_SHORT).show()
                 }
             }
             LaptopAction.SWAP_SCREENS -> {
                 val swapped = launcherSettings.toggleSwapScreens()
-                val msg = if (swapped) "Inversion Haut ↔ Bas activée" else "Inversion Haut ↔ Bas désactivée"
+                val msg = if (swapped) getString(R.string.swap_enabled) else getString(R.string.swap_disabled)
                 lastTransferMessage = msg
                 reconcileDisplaySurfaces()
                 activeLaptopZoneView?.setSwapScreensState(swapped)
@@ -385,33 +385,33 @@ class MainActivity : AppCompatActivity() {
         val currentVersion = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
         }.getOrDefault("0.0.0")
-        updateTransferStatus("Vérification des mises à jour (v$currentVersion)…")
+        updateTransferStatus(getString(R.string.check_update, currentVersion))
 
         uiScope?.launch {
             val result = withContext(Dispatchers.IO) { updateChecker.checkForUpdate(currentVersion) }
             when (result) {
                 is UpdateCheckResult.NoReleasePublished -> {
-                    updateTransferStatus("Aucune release publiée pour l'instant (v$currentVersion)")
+                    updateTransferStatus(getString(R.string.no_release, currentVersion))
                 }
                 is UpdateCheckResult.UpToDate -> {
-                    updateTransferStatus("Déjà à jour (v${result.currentVersion})")
+                    updateTransferStatus(getString(R.string.up_to_date, result.currentVersion))
                 }
                 is UpdateCheckResult.Error -> {
-                    updateTransferStatus("Erreur mise à jour : ${result.message}")
+                    updateTransferStatus(getString(R.string.update_error, result.message))
                 }
                 is UpdateCheckResult.UpdateAvailable -> {
                     val apkUrl = result.release.apkDownloadUrl ?: return@launch
-                    updateTransferStatus("Téléchargement de ${result.release.tagName}…")
+                    updateTransferStatus(getString(R.string.downloading, result.release.tagName))
                     val dest = File(File(cacheDir, "updates"), "diptyk-${result.release.tagName}.apk")
                     val downloaded = withContext(Dispatchers.IO) { updateChecker.downloadApk(apkUrl, dest) }
                     downloaded.onSuccess { apkFile ->
-                        updateTransferStatus("Installation de ${result.release.tagName}…")
+                        updateTransferStatus(getString(R.string.installing, result.release.tagName))
                         runCatching { startActivity(AppUpdateChecker.buildInstallIntent(this@MainActivity, apkFile)) }
                             .onFailure { err ->
-                                updateTransferStatus("Erreur installeur : ${err.message}")
+                                updateTransferStatus(getString(R.string.install_error, err.message))
                             }
                     }.onFailure { err ->
-                        updateTransferStatus("Téléchargement échoué : ${err.message}")
+                        updateTransferStatus(getString(R.string.download_error, err.message))
                     }
                 }
             }
@@ -420,7 +420,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchStandaloneTool(packageName: String) {
         EmulatorLauncher.launchApp(this, packageName).onFailure { err ->
-            Toast.makeText(this, err.message ?: "Application non installée", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, err.message ?: getString(R.string.app_missing), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -429,7 +429,7 @@ class MainActivity : AppCompatActivity() {
         scanJob = uiScope?.launch {
             if (afterTransfer) delay(600)
             if (!storage.hasAccess()) {
-                diagnostics = "Accès requis · Outils → Dossiers de jeux"
+                diagnostics = getString(R.string.access_required)
                 updateTransferStatus(diagnostics)
                 return@launch
             }
@@ -443,18 +443,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 libraryIndex.refresh(roots)
             } catch (_: SecurityException) {
-                updateTransferStatus("Accès au stockage refusé")
+                updateTransferStatus(getString(R.string.access_denied))
                 return@launch
             }
             diagnostics = report.roots.joinToString("\n") { root ->
                 val result = when (root.status) {
-                    ScanStatus.MISSING -> "Dossier absent"
-                    ScanStatus.NOT_A_DIRECTORY -> "Chemin invalide"
-                    ScanStatus.INACCESSIBLE -> "Lecture impossible"
-                    ScanStatus.EMPTY -> "Dossier vide"
-                    ScanStatus.UNSUPPORTED -> "Format non reconnu"
-                    ScanStatus.DUPLICATE -> "Déjà analysé"
-                    ScanStatus.SCANNED -> "${root.gameCount} jeux"
+                    ScanStatus.MISSING -> getString(R.string.missing_folder)
+                    ScanStatus.NOT_A_DIRECTORY -> getString(R.string.invalid_path)
+                    ScanStatus.INACCESSIBLE -> getString(R.string.unreadable)
+                    ScanStatus.EMPTY -> getString(R.string.empty_folder)
+                    ScanStatus.UNSUPPORTED -> getString(R.string.unsupported_type)
+                    ScanStatus.DUPLICATE -> getString(R.string.duplicate_scan)
+                    ScanStatus.SCANNED -> getString(R.string.game_count, root.gameCount)
                 }
                 "${root.path} · $result"
             }
@@ -481,7 +481,7 @@ class MainActivity : AppCompatActivity() {
             port = WifiDropServer.DEFAULT_PORT,
             onBatchReceived = { files ->
                 runOnUiThread {
-                    updateTransferStatus("Transfert terminé · ${files.size} fichier(s)")
+                    updateTransferStatus(getString(R.string.received_files, files.size))
                     rescanLibraryAsync(afterTransfer = true)
                 }
             },
@@ -493,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         }.onFailure { err ->
             server.stop()
             wifiDropServer = null
-            updateTransferStatus("Erreur serveur : ${err.message}")
+            updateTransferStatus(getString(R.string.server_error, err.message))
         }
     }
 
