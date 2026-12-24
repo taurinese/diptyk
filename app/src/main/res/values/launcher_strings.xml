@@ -78,4 +78,9 @@
     <string name="resume_failed">Could not relaunch %1$s</string>
     <string name="resume_missing">Game not found · %1$s</string>
     <string name="resume_empty">No recent games</string>
+    <string name="feedback_title">Shelf navigation</string>
+    <string name="feedback_description">Sound and vibration</string>
+    <string name="feedback_badge">FX</string>
+    <string name="feedback_sound">Soft click</string>
+    <string name="feedback_haptic">Light haptic feedback</string>
 </resources>

@@ -78,4 +78,9 @@
     <string name="resume_failed">Impossible de relancer %1$s</string>
     <string name="resume_missing">Jeu introuvable · %1$s</string>
     <string name="resume_empty">Aucun jeu récent</string>
+    <string name="feedback_title">Navigation sur l’étagère</string>
+    <string name="feedback_description">Son et vibrations</string>
+    <string name="feedback_badge">FX</string>
+    <string name="feedback_sound">Clic discret</string>
+    <string name="feedback_haptic">Vibration légère</string>
 </resources>
