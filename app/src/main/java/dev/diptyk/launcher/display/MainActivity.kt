@@ -464,9 +464,9 @@ class MainActivity : AppCompatActivity() {
         }
         val server = WifiDropServer(
             port = WifiDropServer.DEFAULT_PORT,
-            onFileReceived = { file, _ ->
+            onBatchReceived = { files ->
                 runOnUiThread {
-                    updateTransferStatus("Reçu : ${file.name}")
+                    updateTransferStatus("Transfert terminé · ${files.size} fichier(s)")
                     rescanLibraryAsync(afterTransfer = true)
                 }
             },

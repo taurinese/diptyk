@@ -5,12 +5,12 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -51,7 +51,7 @@ class RomExtensionRouterTest {
         )
         assertEquals(
             RouteDecision.Direct("BIOS", null),
-            RomExtensionRouter.route("scph5501.bin"),
+            RomExtensionRouter.route("scph5501.bin", explicitTarget = "bios"),
         )
     }
 
@@ -78,6 +78,83 @@ class RomExtensionRouterTest {
         assertTrue(dest!!.canonicalPath.startsWith(root.canonicalPath + File.separator))
         assertEquals("WindWaker.rvz", dest.name)
         assertEquals("gc", dest.parentFile?.name)
+    }
+
+    @Test
+    fun `never defaults a bare bin to BIOS and lets the console define its folder`() {
+        val bare = RomExtensionRouter.route("Ridge Racer.bin")
+        assertTrue("A bare .bin must be disambiguated, not dumped into BIOS", bare is RouteDecision.Ambiguous)
+        val candidates = (bare as RouteDecision.Ambiguous).candidates
+        assertTrue(
+            candidates.containsAll(listOf(SystemId.PSX, SystemId.SATURN, SystemId.MEGADRIVE, SystemId.DREAMCAST)),
+        )
+        assertEquals(
+            RouteDecision.Direct("ROMs/psx", SystemId.PSX),
+            RomExtensionRouter.route("Ridge Racer.bin", explicitTarget = "psx"),
+        )
+        assertEquals(
+            RouteDecision.Direct("ROMs/saturn", SystemId.SATURN),
+            RomExtensionRouter.route("Ridge Racer.bin", explicitTarget = "SATURN"),
+        )
+        assertEquals(
+            RouteDecision.Direct("ROMs/megadrive", SystemId.MEGADRIVE),
+            RomExtensionRouter.route("Sonic.bin", explicitTarget = "megadrive"),
+        )
+        assertEquals(
+            RouteDecision.Direct("BIOS", null),
+            RomExtensionRouter.route("scph5501.bin", explicitTarget = "bios"),
+        )
+    }
+
+    @Test
+    fun `rejects an explicit target that cannot host the extension`() {
+        val rejected = RomExtensionRouter.route("Metroid Fusion.gba", explicitTarget = "ps2")
+        assertTrue(rejected is RouteDecision.InvalidTarget)
+        val invalid = rejected as RouteDecision.InvalidTarget
+        assertEquals("gba", invalid.extension)
+        assertEquals("ps2", invalid.target)
+        assertEquals(listOf(SystemId.GBA), invalid.candidates)
+        assertEquals(
+            RouteDecision.Direct("ROMs/gba", SystemId.GBA),
+            RomExtensionRouter.route("Metroid Fusion.gba", explicitTarget = "gba"),
+        )
+
+        val cueForSnes = RomExtensionRouter.route("Ridge Racer.cue", explicitTarget = "snes")
+        assertTrue(cueForSnes is RouteDecision.InvalidTarget)
+        assertEquals(
+            listOf(SystemId.PSX, SystemId.SATURN),
+            (cueForSnes as RouteDecision.InvalidTarget).candidates,
+        )
+
+        val romPushedToBios = RomExtensionRouter.route("Pokemon.nds", explicitTarget = "bios")
+        assertTrue("A console ROM must not be accepted as a BIOS file", romPushedToBios is RouteDecision.InvalidTarget)
+        assertEquals(
+            listOf(SystemId.NDS),
+            (romPushedToBios as RouteDecision.InvalidTarget).candidates,
+        )
+        assertEquals(
+            RouteDecision.Direct("BIOS", null),
+            RomExtensionRouter.route("scph5501.ROM", explicitTarget = "bios"),
+        )
+
+        assertNull(
+            RomExtensionRouter.resolveDestinationFile(tempFolder.newFolder("bad_target"), "Metroid Fusion.gba", "ps2"),
+        )
+        assertEquals(
+            "An unknown target falls back to extension routing",
+            RouteDecision.Direct("ROMs/gba", SystemId.GBA),
+            RomExtensionRouter.route("Metroid Fusion.gba", explicitTarget = "neogeo-unhandled"),
+        )
+    }
+
+    @Test
+    fun `finds the console folder already holding a cue companion for a loose bin`() {
+        val root = tempFolder.newFolder("companions")
+        assertNull(RomExtensionRouter.existingTrackTarget(root, "Ridge Racer.bin"))
+        java.io.File(root, "ROMs/saturn").mkdirs()
+        java.io.File(root, "ROMs/saturn/Ridge Racer.cue").writeText("FILE \"track.bin\"")
+        assertEquals("saturn", RomExtensionRouter.existingTrackTarget(root, "Ridge Racer.bin"))
+        assertNull("Non-track uploads never look for companions", RomExtensionRouter.existingTrackTarget(root, "Zelda.z64"))
     }
 
     @Test(timeout = 15_000)
@@ -142,22 +219,169 @@ class RomExtensionRouterTest {
             server.stop()
         }
 
-        // 5. Port is closed after stop()
+        // 5. Socket and pairing are released after stop(). A sibling test server may have
+        // recycled the ephemeral port number, so assert what this server answers, not the OS verdict.
         assertFalse(server.isRunning)
-        var refused = false
-        try {
-            java.net.Socket().use { sock ->
-                sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 500)
-            }
-        } catch (_: ConnectException) {
-            refused = true
-        } catch (_: java.io.IOException) {
-            refused = true
-        }
-        assertTrue("Server port should refuse connections after stop()", refused)
+        assertEquals("Stopped server must release its socket", -1, server.boundPort)
+        assertTrue("Stopped server must revoke its pairing code", server.sessionCode.isEmpty())
+        assertFalse("Stopped server must not serve its upload page", servesUploadPage(port))
     }
 
-    private fun uploadMultipart(server: WifiDropServer, path: String, filename: String, bytes: ByteArray): Int {
+    /** True when something answers `GET /` on [port] with the Wi-Fi Drop page. */
+    private fun servesUploadPage(port: Int): Boolean = runCatching {
+        val conn = (URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 500
+            readTimeout = 500
+        }
+        try {
+            conn.responseCode == 200 && conn.inputStream.bufferedReader().use { it.readText() }.contains("dip/tyk")
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(false)
+
+    @Test(timeout = 20_000)
+    fun `server refuses a mismatched target and keeps bin next to its cue`() {
+        val root = tempFolder.newFolder("target_guard")
+        val server = WifiDropServer(port = 0, storageRoot = root)
+        server.start()
+        try {
+            val rejected = upload(server, "/upload?target=ps2", "Metroid Fusion.gba", "gba-rom".toByteArray())
+            assertEquals(409, rejected.code)
+            assertTrue(rejected.body.contains("invalid_target"))
+            assertTrue(rejected.body.contains("\"gba\""))
+            assertFalse(File(root, "ROMs/ps2/Metroid Fusion.gba").exists())
+
+            assertEquals(200, upload(server, "/upload?target=gba", "Metroid Fusion.gba", "gba-rom".toByteArray()).code)
+            assertTrue(File(root, "ROMs/gba/Metroid Fusion.gba").exists())
+
+            assertEquals(200, upload(server, "/upload?target=psx", "Ridge Racer.cue", "FILE \"t.bin\"".toByteArray()).code)
+            val track = upload(server, "/upload", "Ridge Racer.bin", ByteArray(4096) { 7 })
+            assertEquals("A loose .bin must follow its cue", 200, track.code)
+            assertTrue(File(root, "ROMs/psx/Ridge Racer.bin").exists())
+            assertEquals(4096L, File(root, "ROMs/psx/Ridge Racer.bin").length())
+            assertFalse(File(root, "BIOS/Ridge Racer.bin").exists())
+
+            val orphan = upload(server, "/upload", "Orphan Track.bin", "track".toByteArray())
+            assertEquals(409, orphan.code)
+            assertTrue(orphan.body.contains("ambiguous"))
+            assertTrue(orphan.body.contains("saturn"))
+            assertFalse(File(root, "BIOS/Orphan Track.bin").exists())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun `server keeps a zip intact for a zip native console`() {
+        val root = tempFolder.newFolder("intact_zip")
+        val server = WifiDropServer(port = 0, storageRoot = root)
+        server.start()
+        val archive = zipOf("eboot.bin" to "VITA_PAYLOAD", "assets/data.dat" to "DATA")
+        try {
+            val response = upload(server, "/upload?target=psvita", "Gravity Rush.zip", archive)
+            assertEquals(200, response.code)
+            val stored = File(root, "ROMs/psvita/Gravity Rush.zip")
+            assertTrue(stored.exists())
+            assertArrayEquals(archive, stored.readBytes())
+            assertFalse("Intact archive entries must not be extracted", File(root, "ROMs/psvita/eboot.bin").exists())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun `server reports skipped zip entries and disambiguates the archive`() {
+        val root = tempFolder.newFolder("skips")
+        val server = WifiDropServer(port = 0, storageRoot = root)
+        server.start()
+        try {
+            val mixed = zipOf(
+                "a/demo.nds" to "A",
+                "b/demo.nds" to "B",
+                "cover.png" to "IMG",
+                "Ridge Racer.cue" to "CUE",
+                "Ridge Racer.bin" to "BIN",
+            )
+            val partial = upload(server, "/upload", "mixed.zip", mixed)
+            assertEquals(200, partial.code)
+            assertEquals("A", File(root, "ROMs/nds/demo.nds").readText())
+            assertTrue(partial.body.contains("\"skipped\":4"))
+            assertTrue(partial.body.contains("skippedEntries"))
+            assertTrue(partial.body.contains("duplicate"))
+            assertTrue(partial.body.contains("unsupported_extension"))
+            assertTrue(partial.body.contains("ambiguous_target"))
+            assertFalse(File(root, "ROMs/nds/Ridge Racer.cue").exists())
+
+            val tracksOnly = zipOf("Ridge Racer.cue" to "CUE", "Ridge Racer.bin" to "BIN")
+            val ambiguous = upload(server, "/upload", "tracks.zip", tracksOnly)
+            assertEquals(409, ambiguous.code)
+            assertTrue(ambiguous.body.contains("\"error\":\"ambiguous\""))
+            assertTrue(ambiguous.body.contains("psx"))
+            assertTrue(ambiguous.body.contains("saturn"))
+            assertTrue(ambiguous.body.contains("Ridge Racer.cue"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun `server reports one received batch per upload for a single refresh`() {
+        val root = tempFolder.newFolder("batch")
+        val files = mutableListOf<String>()
+        val batches = mutableListOf<List<String>>()
+        val server = WifiDropServer(
+            port = 0,
+            storageRoot = root,
+            onBatchReceived = { batch -> batches.add(batch.map { it.name }) },
+            onFileReceived = { file, _ -> files.add(file.name) },
+        )
+        server.start()
+        try {
+            assertEquals(
+                200,
+                upload(server, "/upload?target=nds", "batch.zip", zipOf("one.nds" to "1", "two.nds" to "2")).code,
+            )
+            assertEquals(listOf("one.nds", "two.nds"), files)
+            assertEquals(listOf(listOf("one.nds", "two.nds")), batches)
+
+            assertEquals(200, upload(server, "/upload", "solo.rvz", "iso".toByteArray()).code)
+            assertEquals(listOf("solo.rvz"), batches[1])
+            assertEquals(2, batches.size)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun `upload page offers folder picker, cancel, eta and skip detail`() {
+        val root = tempFolder.newFolder("page")
+        val server = WifiDropServer(port = 0, storageRoot = root)
+        server.start()
+        try {
+            val conn = (URL("http://127.0.0.1:${server.boundPort}/").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+            }
+            assertEquals(200, conn.responseCode)
+            val html = conn.inputStream.bufferedReader().readText()
+            conn.disconnect()
+            assertTrue("Folder picker", html.contains("webkitdirectory"))
+            assertTrue("Folder picker label", html.contains("Choisir un dossier"))
+            assertTrue("Cancel control", html.contains("id=\"cancel\""))
+            assertTrue("Cancel label", html.contains("Annuler"))
+            assertTrue("ETA readout", html.contains("restant"))
+            assertTrue("Skipped entry detail", html.contains("skippedEntries"))
+            assertTrue("Invalid target disambiguation", html.contains("invalid_target"))
+            assertTrue("Injected console folders", html.contains("psvita"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    private data class Upload(val code: Int, val body: String)
+
+    private fun upload(server: WifiDropServer, path: String, filename: String, bytes: ByteArray): Upload {
         val boundary = "----DiptykTestBoundary98765"
         val conn = (URL("http://127.0.0.1:${server.boundPort}$path").openConnection() as HttpURLConnection).apply {
             connectTimeout = 5_000
@@ -175,7 +399,25 @@ class RomExtensionRouterTest {
             out.write("\r\n--$boundary--\r\n".toByteArray())
         }
         val code = conn.responseCode
+        val body = runCatching {
+            (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull().orEmpty()
         conn.disconnect()
-        return code
+        return Upload(code, body)
+    }
+
+    private fun uploadMultipart(server: WifiDropServer, path: String, filename: String, bytes: ByteArray): Int =
+        upload(server, path, filename, bytes).code
+
+    private fun zipOf(vararg entries: Pair<String, String>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zos ->
+            for ((name, data) in entries) {
+                zos.putNextEntry(java.util.zip.ZipEntry(name))
+                zos.write(data.toByteArray())
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
     }
 }
