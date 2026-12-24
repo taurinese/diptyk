@@ -105,8 +105,16 @@
     <string name="empty_folder">Dossier vide</string>
     <string name="unsupported_type">Format non reconnu</string>
     <string name="duplicate_scan">Déjà analysé</string>
-    <string name="game_count">%1$s jeux</string>
-    <string name="received_files">Transfert terminé · %1$s fichier(s)</string>
+    <plurals name="game_count">
+        <item quantity="one">%1$d jeu</item>
+        <item quantity="many">%1$d de jeux</item>
+        <item quantity="other">%1$d jeux</item>
+    </plurals>
+    <plurals name="received_files">
+        <item quantity="one">%1$d fichier reçu</item>
+        <item quantity="many">%1$d de fichiers reçus</item>
+        <item quantity="other">%1$d fichiers reçus</item>
+    </plurals>
     <string name="server_error">Erreur serveur : %1$s</string>
     <string name="replace_confirm">Remplacer les réglages, favoris et statistiques présents dans la sauvegarde ?</string>
     <string name="backup_restore">Restaurer</string>

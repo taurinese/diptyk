@@ -105,8 +105,14 @@
     <string name="empty_folder">Empty folder</string>
     <string name="unsupported_type">Unsupported format</string>
     <string name="duplicate_scan">Already scanned</string>
-    <string name="game_count">Games · %1$s</string>
-    <string name="received_files">Transfer complete · Files received · %1$s</string>
+    <plurals name="game_count">
+        <item quantity="one">%1$d game</item>
+        <item quantity="other">%1$d games</item>
+    </plurals>
+    <plurals name="received_files">
+        <item quantity="one">%1$d file received</item>
+        <item quantity="other">%1$d files received</item>
+    </plurals>
     <string name="server_error">Server error · %1$s</string>
     <string name="replace_confirm">Replace the settings, favorites and statistics included in this backup?</string>
     <string name="backup_restore">Restore</string>

@@ -475,7 +475,7 @@ class MainActivity : AppCompatActivity() {
                     ScanStatus.EMPTY -> getString(R.string.empty_folder)
                     ScanStatus.UNSUPPORTED -> getString(R.string.unsupported_type)
                     ScanStatus.DUPLICATE -> getString(R.string.duplicate_scan)
-                    ScanStatus.SCANNED -> getString(R.string.game_count, root.gameCount)
+                    ScanStatus.SCANNED -> resources.getQuantityString(R.plurals.game_count, root.gameCount, root.gameCount)
                 }
                 "${root.path} · $result"
             }
@@ -502,7 +502,7 @@ class MainActivity : AppCompatActivity() {
             port = WifiDropServer.DEFAULT_PORT,
             onBatchReceived = { files ->
                 runOnUiThread {
-                    updateTransferStatus(getString(R.string.received_files, files.size))
+                    updateTransferStatus(resources.getQuantityString(R.plurals.received_files, files.size, files.size))
                     rescanLibraryAsync(afterTransfer = true)
                 }
             },
