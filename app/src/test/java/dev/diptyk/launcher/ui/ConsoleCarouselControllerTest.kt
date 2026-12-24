@@ -2,6 +2,7 @@ package dev.diptyk.launcher.ui
 
 import dev.diptyk.launcher.library.Brand
 import dev.diptyk.launcher.library.SystemId
+import dev.diptyk.launcher.library.SystemRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,7 +10,7 @@ import org.junit.Test
 class ConsoleCarouselControllerTest {
 
     @Test
-    fun `groups all 18 emulated consoles strictly into Nintendo Sony and Sega`() {
+    fun `groups all 22 emulated consoles across the six carousel groups`() {
         val controller = ConsoleCarouselController()
         assertEquals(Brand.NINTENDO, controller.activeBrand)
         assertEquals(11, controller.systems.size)
@@ -19,8 +20,33 @@ class ConsoleCarouselControllerTest {
         assertTrue(controller.systems.all { it.brand == Brand.SONY })
 
         controller.selectBrand(Brand.SEGA)
-        assertEquals(3, controller.systems.size)
+        assertEquals(4, controller.systems.size)
         assertTrue(controller.systems.all { it.brand == Brand.SEGA })
+        assertEquals(SystemId.MASTERSYSTEM, controller.systems.last().id)
+
+        controller.selectBrand(Brand.SNK)
+        assertEquals(listOf(SystemId.NEOGEO), controller.systems.map { it.id })
+
+        controller.selectBrand(Brand.NEC)
+        assertEquals(listOf(SystemId.PCENGINE), controller.systems.map { it.id })
+
+        controller.selectBrand(Brand.ARCADE)
+        assertEquals(listOf(SystemId.ARCADE), controller.systems.map { it.id })
+    }
+
+    @Test
+    fun `cycling every group reaches all 22 systems exactly once`() {
+        val controller = ConsoleCarouselController()
+        val visited = LinkedHashSet<SystemId>()
+
+        repeat(SystemRegistry.brands.size) {
+            controller.systems.forEach { visited.add(it.id) }
+            controller.cycleBrand(1)
+        }
+
+        assertEquals(Brand.NINTENDO, controller.activeBrand)
+        assertEquals(SystemRegistry.all.size, visited.size)
+        assertEquals(22, visited.size)
     }
 
     @Test
@@ -46,7 +72,26 @@ class ConsoleCarouselControllerTest {
         assertEquals(SystemId.DREAMCAST, controller.selectedSystem.id)
 
         controller.cycleBrand(1)
+        assertEquals(Brand.SNK, controller.activeBrand)
+        assertEquals(SystemId.NEOGEO, controller.selectedSystem.id)
+
+        controller.cycleBrand(1)
+        assertEquals(Brand.NEC, controller.activeBrand)
+        assertEquals(SystemId.PCENGINE, controller.selectedSystem.id)
+
+        controller.cycleBrand(1)
+        assertEquals(Brand.ARCADE, controller.activeBrand)
+        assertEquals(SystemId.ARCADE, controller.selectedSystem.id)
+
+        controller.cycleBrand(1)
         assertEquals(Brand.NINTENDO, controller.activeBrand)
+
+        // Single-system groups keep step() stable instead of overflowing
+        controller.selectBrand(Brand.ARCADE)
+        controller.step(1)
+        assertEquals(SystemId.ARCADE, controller.selectedSystem.id)
+        controller.step(-1)
+        assertEquals(SystemId.ARCADE, controller.selectedSystem.id)
     }
 
     @Test
@@ -61,6 +106,31 @@ class ConsoleCarouselControllerTest {
         assertEquals(Brand.SEGA, controller.activeBrand)
         assertEquals(SystemId.SATURN, controller.selectedSystem.id)
         assertEquals(2, controller.selectedIndex)
+
+        controller.setActiveConsoleId("mastersystem")
+        assertEquals(Brand.SEGA, controller.activeBrand)
+        assertEquals(SystemId.MASTERSYSTEM, controller.selectedSystem.id)
+        assertEquals(3, controller.selectedIndex)
+
+        assertEquals(true, controller.setActiveConsoleId("neogeo"))
+        assertEquals(Brand.SNK, controller.activeBrand)
+        assertEquals(SystemId.NEOGEO, controller.selectedSystem.id)
+
+        assertTrue(controller.setActiveConsoleId("pcengine"))
+        assertEquals(Brand.NEC, controller.activeBrand)
+        assertEquals(SystemId.PCENGINE, controller.selectedSystem.id)
+
+        assertTrue(controller.setActiveConsoleId("arcade"))
+        assertEquals(Brand.ARCADE, controller.activeBrand)
+        assertEquals(SystemId.ARCADE, controller.selectedSystem.id)
+
+        assertTrue(controller.setActiveConsoleId("dreamcast"))
+        assertEquals(Brand.SEGA, controller.activeBrand)
+        assertEquals(SystemId.DREAMCAST, controller.selectedSystem.id)
+
+        // Staying inside the active brand reports no brand change
+        assertEquals(false, controller.setActiveConsoleId("saturn"))
+        assertEquals(SystemId.SATURN, controller.selectedSystem.id)
     }
 
     @Test

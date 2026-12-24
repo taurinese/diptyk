@@ -17,9 +17,9 @@ data class ConsoleButtonSet(
 )
 
 /**
- * Resolves console-authentic face-button prompts for the active game's platform.
+ * Resolves face-button prompts for the active game's platform.
  * Sony systems display PlayStation geometric badges (□ / △ / ✕ / ○);
- * Nintendo and Sega systems display monochrome circular X / Y / A / B badges.
+ * every other platform group displays monochrome circular X / Y / A / B badges.
  */
 object ButtonGlyphs {
 
@@ -30,7 +30,11 @@ object ButtonGlyphs {
         back = ButtonGlyph("○", 0xFFFF8B8B.toInt()),
     )
 
-    private val NINTENDO_SEGA = ConsoleButtonSet(
+    /**
+     * Neutral monochrome prompts. SNK, NEC and the multi-vendor Arcade group keep
+     * this set rather than imitating a console-specific button layout we do not model.
+     */
+    private val MONOCHROME = ConsoleButtonSet(
         favorite = ButtonGlyph("X", 0xFFFAFAFA.toInt()),
         inspect = ButtonGlyph("Y", 0xFFFAFAFA.toInt()),
         play = ButtonGlyph("A", 0xFFFAFAFA.toInt()),
@@ -39,11 +43,11 @@ object ButtonGlyphs {
 
     fun forBrand(brand: Brand): ConsoleButtonSet = when (brand) {
         Brand.SONY -> PLAYSTATION
-        Brand.NINTENDO, Brand.SEGA -> NINTENDO_SEGA
+        Brand.NINTENDO, Brand.SEGA, Brand.SNK, Brand.NEC, Brand.ARCADE -> MONOCHROME
     }
 
     fun forSystem(systemId: SystemId?): ConsoleButtonSet {
-        if (systemId == null) return NINTENDO_SEGA
+        if (systemId == null) return MONOCHROME
         return forBrand(SystemRegistry.specFor(systemId).brand)
     }
 }

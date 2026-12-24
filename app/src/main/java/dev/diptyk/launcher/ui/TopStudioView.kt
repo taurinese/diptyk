@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
+import dev.diptyk.launcher.library.StudioRender
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.library.TvStyle
 import dev.diptyk.launcher.state.StudioZone
@@ -30,12 +31,20 @@ object StudioAssetResolver {
         return "studio/${normalized}_$stateSuffix.webp"
     }
 
+    /**
+     * Resolves the studio plate for [consoleId]. Only a system that declares
+     * [StudioRender.Dedicated] may resolve its own `studio/<id>_<state>.webp`;
+     * systems declaring [StudioRender.GenericFallback] always resolve the neutral
+     * CRT/OLED plate, so a stray look-alike file can never masquerade as a render.
+     */
     fun resolveExisting(assets: AssetManager, consoleId: String, zone: StudioZone): String {
-        val primary = assetPath(consoleId, zone)
-        if (assetExists(assets, primary)) return primary
+        val spec = SystemRegistry.byFolderName(consoleId)
+        if (spec == null || spec.studioRender is StudioRender.Dedicated) {
+            val primary = assetPath(consoleId, zone)
+            if (assetExists(assets, primary)) return primary
+        }
 
-        val tvStyle = SystemRegistry.byFolderName(consoleId)?.tvStyle
-        if (tvStyle == TvStyle.OLED) {
+        if (spec?.tvStyle == TvStyle.OLED) {
             val oledFallback = assetPath(FALLBACK_OLED_CONSOLE, zone)
             if (assetExists(assets, oledFallback)) return oledFallback
         }
