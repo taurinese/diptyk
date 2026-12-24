@@ -4,9 +4,6 @@ import android.app.Presentation
 import android.content.Context
 import android.os.Bundle
 import android.view.Display
-import android.view.View
-import android.widget.FrameLayout
-import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.state.LauncherState
 import dev.diptyk.launcher.state.LibraryMetadataStore
@@ -15,7 +12,7 @@ import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
 import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.LaptopZoneView
-import java.io.File
+import dev.diptyk.launcher.ui.TopStudioView
 
 class BottomPresentation(
     outerContext: Context,
@@ -26,100 +23,81 @@ class BottomPresentation(
     private val onLaptopAction: (LaptopAction) -> Unit = {},
     private val metadataStore: LibraryMetadataStore? = null,
     private val onRescanLibrary: () -> Unit = {},
+    val role: DisplaySurfaceRole = DisplaySurfaceRole.INTERACTION,
+    private val onSelectZone: (StudioZone) -> Unit = { launcherState.selectZone(it) },
 ) : Presentation(outerContext, display) {
 
-    var shelfView: BottomShelfView? = null
+    var interactionHost: InteractionSurfaceHost? = null
         private set
 
-    var consoleSwitcherView: ConsoleSwitcherView? = null
+    var studioView: TopStudioView? = null
         private set
 
-    var laptopZoneView: LaptopZoneView? = null
-        private set
+    val shelfView: BottomShelfView?
+        get() = interactionHost?.shelfView
 
-    private var currentZone: StudioZone = StudioZone.SHELF
-    private var isStarted: Boolean = false
+    val consoleSwitcherView: ConsoleSwitcherView?
+        get() = interactionHost?.consoleSwitcherView
+
+    val laptopZoneView: LaptopZoneView?
+        get() = interactionHost?.laptopZoneView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val cacheDir = File(context.cacheDir, "covers")
-        val shelf = BottomShelfView(
-            context,
-            CoverCache(cacheDir),
-            onLaunchGame,
-            metadataStore,
-            onRescanLibrary,
-        )
-        val switcher = ConsoleSwitcherView(context, onSelectConsole).apply {
-            setActiveConsoleId(launcherState.uiState.value.activeConsoleId)
-            visibility = View.GONE
-        }
-        val laptop = LaptopZoneView(context, onLaptopAction).apply {
-            visibility = View.GONE
-        }
-
-        val root = FrameLayout(context).apply {
-            val match = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            )
-            addView(shelf, match)
-            addView(switcher, FrameLayout.LayoutParams(match))
-            addView(laptop, FrameLayout.LayoutParams(match))
-        }
-
-        shelfView = shelf
-        consoleSwitcherView = switcher
-        laptopZoneView = laptop
-        setContentView(root)
-        showZone(launcherState.uiState.value.activeZone)
-    }
-
-    fun showZone(zone: StudioZone) {
-        currentZone = zone
-        val showShelf = zone == StudioZone.SHELF
-        val showSwitcher = zone == StudioZone.TV
-        val showLaptop = zone == StudioZone.PC
-
-        shelfView?.visibility = if (showShelf) View.VISIBLE else View.GONE
-        consoleSwitcherView?.visibility = if (showSwitcher) View.VISIBLE else View.GONE
-        laptopZoneView?.visibility = if (showLaptop) View.VISIBLE else View.GONE
-
-        if (isStarted) {
-            if (showShelf) {
-                consoleSwitcherView?.onStopRendering()
-                shelfView?.onStartRendering()
-            } else if (showSwitcher) {
-                shelfView?.onStopRendering()
-                consoleSwitcherView?.onStartRendering()
-            } else {
-                shelfView?.onStopRendering()
-                consoleSwitcherView?.onStopRendering()
+        val ui = launcherState.uiState.value
+        when (role) {
+            DisplaySurfaceRole.INTERACTION -> {
+                val host = InteractionSurfaceHost(
+                    context = context,
+                    initialConsoleId = ui.activeConsoleId,
+                    initialZone = ui.activeZone,
+                    callbacks = InteractionCallbacks(
+                        onLaunchGame = onLaunchGame,
+                        onSelectConsole = onSelectConsole,
+                        onLaptopAction = onLaptopAction,
+                        metadataStore = metadataStore,
+                        onRescanLibrary = onRescanLibrary,
+                    ),
+                )
+                interactionHost = host
+                studioView = null
+                setContentView(host.rootView)
+            }
+            DisplaySurfaceRole.STUDIO -> {
+                val studio = TopStudioView(context, onSelectZone)
+                studioView = studio
+                interactionHost = null
+                setContentView(studio)
+                studio.render(ui.activeConsoleId, ui.activeZone)
             }
         }
     }
 
+    fun showZone(zone: StudioZone) {
+        interactionHost?.showZone(zone)
+        studioView?.render(launcherState.uiState.value.activeConsoleId, zone)
+    }
+
+    fun renderStudio(consoleId: String, zone: StudioZone) {
+        studioView?.render(consoleId, zone)
+    }
+
     override fun onStart() {
         super.onStart()
-        isStarted = true
-        when (currentZone) {
-            StudioZone.SHELF -> shelfView?.onStartRendering()
-            StudioZone.TV -> consoleSwitcherView?.onStartRendering()
-            StudioZone.PC -> Unit
-        }
+        interactionHost?.onStart()
+        val ui = launcherState.uiState.value
+        studioView?.render(ui.activeConsoleId, ui.activeZone)
     }
 
     override fun onStop() {
-        isStarted = false
-        shelfView?.onStopRendering()
-        consoleSwitcherView?.onStopRendering()
+        interactionHost?.onStop()
         super.onStop()
     }
 
     override fun dismiss() {
-        isStarted = false
-        shelfView?.onDestroyRendering()
-        consoleSwitcherView?.onDestroyRendering()
+        interactionHost?.onDestroy()
+        interactionHost = null
+        studioView = null
         super.dismiss()
     }
 }

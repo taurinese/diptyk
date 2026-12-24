@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
-| **E11 — Reliable library and transfers** | `v0.4.0` | 3/3 | Done |
+| **E11 — Reliable library and transfers** | `v0.4.0` | 4/4 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -40,6 +40,7 @@
 | [E11-01 — Preserve existing games through duplicates and incomplete uploads](./tickets/E11-01-safe-imports.md) | `P0` | `M` | **Done** | — | ##48 |
 | [E11-02 — Start Wi-Fi Drop explicitly with a temporary code and QR](./tickets/E11-02-pairing.md) | `P0` | `M` | **Done** | — | ##50 |
 | [E11-03 — Discover games and diagnose storage across internal and removable volumes](./tickets/E11-03-storage.md) | `P0` | `M` | **Done** | — | ##51 |
+| [E11-04 — Swap studio and interaction roles on the actual displays](./tickets/E11-04-display.md) | `P0` | `M` | **Done** | — | ##52 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
