@@ -3,6 +3,7 @@ package dev.diptyk.launcher.wifidrop
 import android.content.Context
 import android.net.ConnectivityManager
 import dev.diptyk.launcher.library.SystemId
+import dev.diptyk.launcher.library.SystemRegistry
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -28,6 +29,9 @@ sealed class TransferEvent {
     data class ServerStarted(val port: Int) : TransferEvent()
     data class FileReceived(val file: File, val systemId: SystemId?, val bytes: Long) : TransferEvent()
     data class UploadRejected(val filename: String, val reason: String) : TransferEvent()
+
+    /** One refresh signal per upload, whatever the number of files it produced. */
+    data class BatchReceived(val files: List<File>) : TransferEvent()
     data object ServerStopped : TransferEvent()
 }
 
@@ -58,10 +62,12 @@ object LanAddressResolver {
 class WifiDropServer(
     private val port: Int = DEFAULT_PORT,
     private val storageRoot: File = File("/sdcard"),
+    private val onBatchReceived: (List<File>) -> Unit = {},
     private val onFileReceived: (File, SystemId?) -> Unit = { _, _ -> },
 ) {
     @Volatile var sessionCode = ""
         private set
+    private val pendingFiles = mutableListOf<File>()
     private val clients = mutableSetOf<Socket>()
     private var failures = 0
     private var retryAt = 0L
@@ -134,6 +140,7 @@ class WifiDropServer(
         workerPool = null
         acceptThread?.interrupt()
         acceptThread = null
+        flushBatch()
         _events.tryEmit(TransferEvent.ServerStopped)
     }
 
@@ -186,13 +193,18 @@ class WifiDropServer(
                 method == "GET" && path == "/" -> {
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_HTML)
                 }
-                method == "POST" && path == "/upload" -> {
+                method == "POST" && (path == "/upload" || path == "/finish") -> {
                     if (!paired(headers["x-diptyk-code"])) {
                         writeResponse(output, 403, "Forbidden", "application/json", """{"error":"pairing_required"}""")
                         return
                     }
                     try {
-                        handleMultipartUpload(input, output, headers, query["target"], query["collision"])
+                        if (path == "/finish") {
+                            flushBatch()
+                            writeResponse(output, 200, "OK", "application/json", """{"status":"ok"}""")
+                        } else {
+                            handleMultipartUpload(input, output, headers, query["target"], query["collision"], query["batch"] == "1")
+                        }
                     } catch (_: IOException) {
                         writeResponse(output, 400, "Bad Request", "application/json", """{"error":"incomplete_or_storage_error"}""")
                     }
@@ -210,6 +222,7 @@ class WifiDropServer(
         headers: Map<String, String>,
         queryTarget: String?,
         collision: String?,
+        deferred: Boolean,
     ) {
         var remaining = headers["content-length"]?.toLongOrNull() ?: throw IOException("Missing length")
         fun bodyLine(): String {
@@ -270,24 +283,35 @@ class WifiDropServer(
             val tmpDir = File(storageRoot, ".diptyk_tmp").apply { mkdirs() }
             val tmp = receive(File(tmpDir, java.util.UUID.randomUUID().toString())) ?: throw IOException()
             try {
-                handleZipUpload(output, tmp, safeName, queryTarget)
+                handleZipUpload(output, tmp, safeName, queryTarget, deferred)
             } finally {
                 tmp.delete()
             }
             return
         }
 
-        when (val decision = RomExtensionRouter.route(safeName, queryTarget)) {
+        // A loose disc track follows the cue already sitting in a console folder.
+        val target = queryTarget ?: RomExtensionRouter.existingTrackTarget(storageRoot, safeName)
+        when (val decision = RomExtensionRouter.route(safeName, target)) {
             is RouteDecision.Ambiguous -> {
-                val candidatesJson = decision.candidates.joinToString(",") { "\"${it.folderName}\"" }
                 _events.tryEmit(TransferEvent.UploadRejected(safeName, "Ambiguous extension"))
                 writeResponse(
                     output,
                     409,
                     "Conflict",
                     "application/json",
-                    """{"error":"ambiguous","filename":"$safeName","candidates":[$candidatesJson]}""",
+                    """{"error":"ambiguous","filename":"${escapeJson(safeName)}","extension":"${escapeJson(extensionOf(safeName))}","candidates":${candidateFolders(decision.candidates)}}""",
                 )
+                return
+            }
+            is RouteDecision.InvalidTarget -> {
+                _events.tryEmit(
+                    TransferEvent.UploadRejected(
+                        safeName,
+                        "Extension .${decision.extension} is not valid for ${decision.target}",
+                    ),
+                )
+                writeResponse(output, 409, "Conflict", "application/json", invalidTargetJson(decision))
                 return
             }
             is RouteDecision.Unsupported -> {
@@ -297,12 +321,12 @@ class WifiDropServer(
                     415,
                     "Unsupported Media Type",
                     "application/json",
-                    """{"error":"unsupported","extension":"${decision.extension}"}""",
+                    """{"error":"unsupported","extension":"${escapeJson(decision.extension)}"}""",
                 )
                 return
             }
             is RouteDecision.Direct -> {
-                val destFile = RomExtensionRouter.resolveDestinationFile(storageRoot, safeName, queryTarget)
+                val destFile = RomExtensionRouter.destinationFile(storageRoot, decision.relativeDir, safeName)
                 if (destFile == null) {
                     writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid destination"}""")
                     return
@@ -314,53 +338,165 @@ class WifiDropServer(
                     return
                 }
                 val writtenBytes = saved.length()
-                _events.tryEmit(TransferEvent.FileReceived(saved, decision.systemId, writtenBytes))
-                onFileReceived(saved, decision.systemId)
+                reportBatch(listOf(Received(saved, decision.systemId, writtenBytes)), deferred)
                 writeResponse(
                     output,
                     200,
                     "OK",
                     "application/json",
-                    """{"status":"ok","file":"${saved.name}","target":"${decision.relativeDir}","bytes":$writtenBytes}""",
+                    """{"status":"ok","file":"${escapeJson(saved.name)}","files":${jsonArray(listOf(saved.name))},"target":"${escapeJson(decision.relativeDir)}","bytes":$writtenBytes,"skipped":0,"skippedEntries":[]}""",
                 )
             }
         }
     }
 
-    private fun handleZipUpload(output: OutputStream, tmpZip: File, safeZipName: String, queryTarget: String?) {
-        var skipped = 0
-        try {
-            val extracted = ZipRomExtractor.extract(tmpZip, storageRoot, queryTarget) { skipped++ }
-            if (extracted.isEmpty() && skipped > 0) {
-                writeResponse(output, 409, "Conflict", "application/json", """{"error":"zip_duplicates","skipped":$skipped}""")
-                return
+    private fun handleZipUpload(output: OutputStream, tmpZip: File, safeZipName: String, queryTarget: String?, deferred: Boolean) {
+        val extraction = try {
+            ZipRomExtractor.extractDetailed(tmpZip, storageRoot, queryTarget)
+        } catch (_: Exception) {
+            _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "Unreadable archive"))
+            writeResponse(output, 500, "Internal Server Error", "application/json", """{"error":"unzip_failed"}""")
+            return
+        }
+        val skippedJson = skippedEntriesJson(extraction.skipped)
+        val duplicates = extraction.skipped.filter { it.reason == ZipSkipReason.DUPLICATE }
+        val blocked = extraction.skipped.filter {
+            it.reason == ZipSkipReason.AMBIGUOUS_TARGET || it.reason == ZipSkipReason.INVALID_TARGET
+        }
+
+        if (extraction.roms.isEmpty()) {
+            when {
+                blocked.any { it.reason == ZipSkipReason.AMBIGUOUS_TARGET } -> {
+                    val ambiguous = blocked.filter { it.reason == ZipSkipReason.AMBIGUOUS_TARGET }
+                    val candidates = ambiguous.flatMap { it.candidates }.distinct()
+                    _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "Ambiguous archive entries"))
+                    writeResponse(
+                        output,
+                        409,
+                        "Conflict",
+                        "application/json",
+                        """{"error":"ambiguous","filename":"${escapeJson(safeZipName)}","candidates":${candidateFolders(candidates)},"entries":${jsonArray(ambiguous.map { it.name })},"skipped":${extraction.skipped.size},"skippedEntries":$skippedJson}""",
+                    )
+                    return
+                }
+                blocked.isNotEmpty() -> {
+                    val invalid = blocked.first()
+                    _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "Archive entries rejected for the target"))
+                    writeResponse(
+                        output,
+                        409,
+                        "Conflict",
+                        "application/json",
+                        """{"error":"invalid_target","filename":"${escapeJson(safeZipName)}","extension":"${escapeJson(extensionOf(invalid.name))}","target":"${escapeJson(RomExtensionRouter.sanitizeFilename(queryTarget.orEmpty()))}","candidates":${candidateFolders(invalid.candidates)},"entries":${jsonArray(blocked.map { it.name })},"skipped":${extraction.skipped.size},"skippedEntries":$skippedJson}""",
+                    )
+                    return
+                }
+                duplicates.isNotEmpty() -> {
+                    _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "Archive already imported"))
+                    writeResponse(
+                        output,
+                        409,
+                        "Conflict",
+                        "application/json",
+                        """{"error":"zip_duplicates","skipped":${extraction.skipped.size},"skippedEntries":$skippedJson}""",
+                    )
+                    return
+                }
+                else -> {
+                    _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "No supported ROM found in archive"))
+                    writeResponse(
+                        output,
+                        415,
+                        "Unsupported Media Type",
+                        "application/json",
+                        """{"error":"empty_or_unsupported_zip","file":"${escapeJson(safeZipName)}","skipped":${extraction.skipped.size},"skippedEntries":$skippedJson}""",
+                    )
+                    return
+                }
             }
-            if (extracted.isEmpty()) {
-                _events.tryEmit(TransferEvent.UploadRejected(safeZipName, "No supported ROM found in archive"))
-                writeResponse(
-                    output,
-                    415,
-                    "Unsupported Media Type",
-                    "application/json",
-                    """{"error":"empty_or_unsupported_zip","file":"$safeZipName"}""",
-                )
-                return
+        }
+
+        reportBatch(extraction.roms.map { Received(it.file, it.systemId, it.bytes) }, deferred)
+        val names = extraction.roms.map { it.file.name }
+        val totalBytes = extraction.roms.sumOf { it.bytes }
+        writeResponse(
+            output,
+            200,
+            "OK",
+            "application/json",
+            """{"status":"ok","files":${jsonArray(names)},"extracted":${jsonArray(names)},"target":"${escapeJson(extraction.roms.first().relativeDir)}","bytes":$totalBytes,"skipped":${extraction.skipped.size},"skippedEntries":$skippedJson}""",
+        )
+    }
+
+    /** A paired browser finishes its queue with /finish. Also flush on disconnect from the laptop. */
+    @Synchronized
+    private fun flushBatch() {
+        if (pendingFiles.isEmpty()) return
+        val files = pendingFiles.toList()
+        pendingFiles.clear()
+        notifyBatch(files)
+    }
+
+    private fun reportBatch(received: List<Received>, deferred: Boolean) {
+        if (received.isEmpty()) return
+        received.forEach {
+            _events.tryEmit(TransferEvent.FileReceived(it.file, it.systemId, it.bytes))
+            onFileReceived(it.file, it.systemId)
+        }
+        val files = received.map { it.file }
+        if (deferred) {
+            synchronized(this) {
+                pendingFiles.addAll(files)
+                if (pendingFiles.size >= 10_000 || !running.get()) flushBatch()
             }
-            extracted.forEach { rom ->
-                _events.tryEmit(TransferEvent.FileReceived(rom.file, rom.systemId, rom.bytes))
-                onFileReceived(rom.file, rom.systemId)
+        } else notifyBatch(files)
+    }
+
+    private fun notifyBatch(files: List<File>) {
+        _events.tryEmit(TransferEvent.BatchReceived(files))
+        onBatchReceived(files)
+    }
+
+    private data class Received(val file: File, val systemId: SystemId?, val bytes: Long)
+
+    private fun extensionOf(name: String): String = name.substringAfterLast('.', "").lowercase()
+
+    private fun candidateFolders(candidates: List<SystemId>): String =
+        jsonArray(candidates.map { it.folderName })
+
+    private fun invalidTargetJson(decision: RouteDecision.InvalidTarget): String =
+        """{"error":"invalid_target","extension":"${escapeJson(decision.extension)}","target":"${escapeJson(decision.target)}","candidates":${candidateFolders(decision.candidates)}}"""
+
+    private fun skippedEntriesJson(skipped: List<SkippedZipEntry>): String =
+        skipped.joinToString(",", "[", "]") { entry ->
+            val candidates = if (entry.candidates.isEmpty()) "" else
+                ""","candidates":${candidateFolders(entry.candidates)}"""
+            """{"name":"${escapeJson(entry.name)}","reason":"${skipReasonLabel(entry.reason)}"$candidates}"""
+        }
+
+    private fun skipReasonLabel(reason: ZipSkipReason): String = when (reason) {
+        ZipSkipReason.DUPLICATE -> "duplicate"
+        ZipSkipReason.UNSUPPORTED_EXTENSION -> "unsupported_extension"
+        ZipSkipReason.AMBIGUOUS_TARGET -> "ambiguous_target"
+        ZipSkipReason.INVALID_TARGET -> "invalid_target"
+        ZipSkipReason.UNSAFE_NAME -> "unsafe_name"
+        ZipSkipReason.NESTED_ARCHIVE -> "nested_archive"
+    }
+
+    private fun jsonArray(values: List<String>): String =
+        values.joinToString(",", "[", "]") { "\"${escapeJson(it)}\"" }
+
+    private fun escapeJson(value: String): String = buildString {
+        for (c in value) {
+            when {
+                c == '"' -> append("\\\"")
+                c == '\\' -> append("\\\\")
+                c == '\n' -> append("\\n")
+                c == '\r' -> append("\\r")
+                c == '\t' -> append("\\t")
+                c.code < 0x20 -> append(String.format("\\u%04x", c.code))
+                else -> append(c)
             }
-            val filesJson = extracted.joinToString(",") { "\"${it.file.name}\"" }
-            val totalBytes = extracted.sumOf { it.bytes }
-            writeResponse(
-                output,
-                200,
-                "OK",
-                "application/json",
-                """{"status":"ok","skipped":$skipped,"extracted":[$filesJson],"target":"${extracted.first().relativeDir}","bytes":$totalBytes}""",
-            )
-        } catch (e: Exception) {
-            writeResponse(output, 500, "Internal Server Error", "application/json", """{"error":"Unzip failed"}""")
         }
     }
 
@@ -424,7 +560,11 @@ class WifiDropServer(
         const val DEFAULT_PORT = 8080
         private const val BUFFER_SIZE = 64 * 1024
 
-        private val UPLOAD_HTML = """
+        private val SYSTEM_FOLDERS_JSON: String = SystemRegistry.all.joinToString(",", "[", "]") { "\"${it.id.folderName}\"" }
+
+        private val UPLOAD_HTML: String by lazy { UPLOAD_TEMPLATE.replace("__SYSTEMS__", SYSTEM_FOLDERS_JSON) }
+
+        private val UPLOAD_TEMPLATE = """
             <!doctype html>
             <html lang="fr">
             <head>
@@ -443,6 +583,9 @@ class WifiDropServer(
                 input[type=file]{display:none}
                 button{width:100%;padding:12px;border:0;border-radius:10px;background:#fafafa;color:#06070a;font-weight:600;cursor:pointer}
                 button:disabled{opacity:.45;cursor:not-allowed}
+                .actions{display:flex;gap:8px}
+                .actions button{flex:1}
+                #cancel{background:#2a1418;color:#ff9d9d;border:1px solid #4a2228}
                 .queue{margin-top:16px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}
                 .item{display:flex;flex-direction:column;gap:6px;padding:9px 12px;border-radius:10px;background:#12151f;font-size:12px}
                 .item .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -451,6 +594,7 @@ class WifiDropServer(
                 .item .st.ok{color:#7ce8a4}
                 .item .st.err{color:#ff8a8a}
                 .picks{display:flex;flex-wrap:wrap;gap:6px}
+                .skip{font-size:11px;color:#7e8596}
                 .pick{width:auto;padding:4px 10px;border-radius:999px;background:#1c2233;color:#fafafa;border:1px solid #38415a;font-size:11px;font-weight:500}
                 #summary{margin-top:14px;font-size:12px;color:#8a90a0}
               </style>
@@ -466,113 +610,254 @@ class WifiDropServer(
                   <span>Multi-fichiers supporté · les .zip 3DS/DS/GC/PS2 sont décompressés automatiquement</span>
                 </label>
                 <input id="file" type="file" multiple>
-                <button id="send" disabled>Envoyer vers AYN Thor</button>
+                <input id="folder" type="file" webkitdirectory multiple>
+                <button id="folderPick" type="button">Choisir un dossier</button>
+                <div class="actions">
+                  <button id="send" disabled>Envoyer vers AYN Thor</button>
+                  <button id="cancel" type="button" disabled>Annuler</button>
+                </div>
                 <div id="summary"></div>
                 <div class="queue" id="queue"></div>
               </div>
               <script>
+                const systems = __SYSTEMS__;
                 const dropzone = document.getElementById('dropzone');
                 const input = document.getElementById('file');
+                const folderInput = document.getElementById('folder');
+                const folderPick = document.getElementById('folderPick');
                 const sendBtn = document.getElementById('send');
+                const cancelBtn = document.getElementById('cancel');
                 const queueEl = document.getElementById('queue');
                 const summaryEl = document.getElementById('summary');
                 const code = document.getElementById('code');
                 code.value = location.hash.slice(1);
                 if (location.hash) history.replaceState(null, '', location.pathname);
                 let files = [];
+                let activeXhr = null;
+                let cancelled = false;
+                let sending = false;
+
+                function parseJson(text) {
+                  try { return JSON.parse(text); } catch (_) { return {}; }
+                }
+
+                function inferTarget(file) {
+                  const path = file.webkitRelativePath || '';
+                  const parts = path.split('/').map(function (part) { return part.toLowerCase(); });
+                  for (const part of parts) if (systems.indexOf(part) >= 0) return part;
+                  for (const part of parts) if (part === 'bios') return 'bios';
+                  return null;
+                }
+
+                function reasonLabel(reason) {
+                  switch (reason) {
+                    case 'duplicate': return 'déjà présent';
+                    case 'unsupported_extension': return 'extension non gérée';
+                    case 'ambiguous_target': return 'console à choisir';
+                    case 'invalid_target': return 'cible incompatible';
+                    case 'unsafe_name': return 'nom refusé';
+                    case 'nested_archive': return 'archive imbriquée';
+                    default: return reason;
+                  }
+                }
+
+                function showSkipped(idx, entries) {
+                  const picks = document.getElementById('picks-' + idx);
+                  (entries || []).forEach(function (entry) {
+                    const line = document.createElement('span');
+                    line.className = 'skip';
+                    line.textContent = entry.name + ' · ' + reasonLabel(entry.reason);
+                    picks.appendChild(line);
+                  });
+                }
+
+                function addChoice(picks, label, action) {
+                  const button = document.createElement('button');
+                  button.type = 'button';
+                  button.className = 'pick';
+                  button.textContent = label;
+                  button.onclick = action;
+                  picks.appendChild(button);
+                }
+
                 function renderQueue() {
                   queueEl.innerHTML = '';
-                  files.forEach((f, i) => {
-                    const div = document.createElement('div');
-                    div.className = 'item';
-                    div.id = 'item-' + i;
-                    div.innerHTML = '<div class="row"><span class="name"></span><span class="st" id="st-' + i + '">En attente</span></div><div class="picks" id="picks-' + i + '"></div>';
-                    div.querySelector('.name').textContent = f.name;
-                    queueEl.appendChild(div);
+                  files.forEach(function (file, index) {
+                    const item = document.createElement('div');
+                    item.className = 'item';
+                    item.innerHTML = '<div class="row"><span class="name"></span><span class="st" id="st-' + index + '">En attente</span></div><div class="picks" id="picks-' + index + '"></div>';
+                    item.querySelector('.name').textContent = file.webkitRelativePath || file.name;
+                    queueEl.appendChild(item);
                   });
-                  sendBtn.disabled = files.length === 0;
+                  sendBtn.disabled = sending || files.length === 0;
                   summaryEl.textContent = files.length ? files.length + ' fichier(s) prêt(s)' : '';
                 }
-                function addFiles(list) { files = Array.from(list); renderQueue(); }
-                input.onchange = e => addFiles(e.target.files);
-                dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add('over'); };
-                dropzone.ondragleave = () => dropzone.classList.remove('over');
-                dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove('over'); addFiles(e.dataTransfer.files); };
-                function uploadOne(f, idx, target, collision) {
-                  return new Promise(resolve => {
+
+                function addFiles(list) {
+                  files = Array.from(list);
+                  cancelled = false;
+                  renderQueue();
+                }
+
+                input.onchange = function (event) { addFiles(event.target.files); };
+                folderInput.onchange = function (event) { addFiles(event.target.files); };
+                folderPick.onclick = function () { folderInput.click(); };
+                dropzone.ondragover = function (event) { event.preventDefault(); dropzone.classList.add('over'); };
+                dropzone.ondragleave = function () { dropzone.classList.remove('over'); };
+                dropzone.ondrop = function (event) { event.preventDefault(); dropzone.classList.remove('over'); addFiles(event.dataTransfer.files); };
+
+                function handleConflict(job, idx, st, picks, payload) {
+                  const candidates = payload.candidates || [];
+                  if (/\.bin$/i.test(job.file.name)) candidates.push('bios');
+                  if (payload.error === 'duplicate') {
+                    st.className = 'st err';
+                    st.textContent = 'Doublon';
+                    addChoice(picks, 'Garder les deux', function () {
+                      job.collision = 'keep';
+                      uploadOne(job);
+                    });
+                    addChoice(picks, 'Remplacer', function () {
+                      if (confirm('Remplacer ' + job.file.name + ' ?')) {
+                        job.collision = 'replace';
+                        uploadOne(job);
+                      }
+                    });
+                    return 'conflict';
+                  }
+                  st.className = 'st err';
+                  if (payload.error === 'invalid_target') {
+                    st.textContent = 'Cible incompatible · .' + (payload.extension || '') + ' pour ' + (payload.target || '');
+                  } else if (payload.error === 'ambiguous') {
+                    st.textContent = 'Choisis la console';
+                  } else {
+                    st.textContent = 'Archive partiellement ignorée';
+                  }
+                  showSkipped(idx, payload.skippedEntries || []);
+                  candidates.forEach(function (candidate) {
+                    addChoice(picks, candidate.toUpperCase(), function () {
+                      job.target = candidate;
+                      job.collision = null;
+                      uploadOne(job);
+                    });
+                  });
+                  return 'conflict';
+                }
+
+                function uploadOne(job) {
+                  return new Promise(function (resolve) {
+                    const idx = job.index;
                     const st = document.getElementById('st-' + idx);
                     const picks = document.getElementById('picks-' + idx);
                     picks.innerHTML = '';
                     st.className = 'st';
+                    st.dataset.done = '';
+                    const target = job.target || inferTarget(job.file);
                     const params = new URLSearchParams();
+                    if (sending) params.set('batch', '1');
                     if (target) params.set('target', target);
-                    if (collision) params.set('collision', collision);
-                    const url = '/upload?' + params;
-                    const fd = new FormData();
-                    fd.append('file', f);
+                    if (job.collision) params.set('collision', job.collision);
+                    const form = new FormData();
+                    form.append('file', job.file);
                     const xhr = new XMLHttpRequest();
-                    xhr.upload.onprogress = e => {
-                      if (e.lengthComputable) st.textContent = Math.round(e.loaded * 100 / e.total) + '%';
+                    activeXhr = xhr;
+                    const startedAt = Date.now();
+                    xhr.upload.onprogress = function (event) {
+                      if (!event.lengthComputable) return;
+                      const seconds = Math.max(0.001, (Date.now() - startedAt) / 1000);
+                      const rate = event.loaded / seconds;
+                      const left = rate > 0 ? Math.ceil(Math.max(0, event.total - event.loaded) / rate) : 0;
+                      st.textContent = Math.round(event.loaded * 100 / event.total) + '% · ' +
+                        (left > 0 ? left + ' s restant' : 'finalisation');
                     };
-                    xhr.onload = () => {
+                    xhr.onload = function () {
+                      activeXhr = null;
+                      st.dataset.done = '1';
+                      const payload = parseJson(xhr.responseText);
                       if (xhr.status === 200) {
-                        const skipped = JSON.parse(xhr.responseText).skipped || 0;
-                        st.textContent = skipped ? 'OK · ' + skipped + ' doublon(s) ignoré(s)' : 'OK ✓';
+                        const skipped = payload.skipped || 0;
                         st.className = 'st ok';
-                        resolve(true);
+                        st.textContent = skipped ? 'OK · ' + skipped + ' ignoré(s)' : 'OK';
+                        showSkipped(idx, payload.skippedEntries || []);
+                        if (payload.target) job.target = payload.target;
+                        resolve('ok');
                       } else if (xhr.status === 403) {
-                        st.textContent = 'Vérifie le code · réessaie dans 30 s';
                         st.className = 'st err';
-                        resolve(false);
+                        st.textContent = 'Vérifie le code · réessaie dans 30 s';
+                        resolve('rejected');
                       } else if (xhr.status === 409) {
-                        const error = JSON.parse(xhr.responseText).error;
-                        st.textContent = error === 'ambiguous' ? 'Choisir console' : 'Doublon ignoré';
-                        if (error === 'duplicate') {
-                          for (const [mode, label] of [['keep','Garder les deux'],['replace','Remplacer']]) {
-                            const button = document.createElement('button');
-                            button.className = 'pick';
-                            button.textContent = label;
-                            button.onclick = () => {
-                              if (mode !== 'replace' || confirm('Remplacer ' + f.name + ' ?')) uploadOne(f, idx, target, mode);
-                            };
-                            picks.appendChild(button);
+                        resolve(handleConflict(job, idx, st, picks, payload));
+                      } else {
+                        st.className = 'st err';
+                        st.textContent = 'Erreur ' + xhr.status;
+                        if (xhr.status === 415 && /\.zip$/i.test(job.file.name)) {
+                          for (const id of ['arcade','neogeo','psvita']) {
+                            addChoice(picks, id.toUpperCase(), function () { job.target = id; uploadOne(job); });
                           }
                         }
-                        st.className = 'st err';
-                        let candidates = [];
-                        try { candidates = JSON.parse(xhr.responseText).candidates || []; } catch (_) {}
-                        candidates.forEach(c => {
-                          const b = document.createElement('button');
-                          b.type = 'button';
-                          b.className = 'pick';
-                          b.textContent = c.toUpperCase();
-                          b.onclick = () => uploadOne(f, idx, c);
-                          picks.appendChild(b);
-                        });
-                        resolve(false);
-                      } else {
-                        st.textContent = 'Erreur ' + xhr.status;
-                        st.className = 'st err';
-                        resolve(false);
+                        showSkipped(idx, payload.skippedEntries || []);
+                        resolve('rejected');
                       }
                     };
-                    xhr.onerror = () => { st.textContent = 'Erreur réseau'; st.className = 'st err'; resolve(false); };
-                    xhr.open('POST', url);
+                    xhr.onerror = function () {
+                      activeXhr = null;
+                      st.className = 'st err';
+                      st.textContent = 'Erreur réseau';
+                      resolve('rejected');
+                    };
+                    xhr.onabort = function () {
+                      activeXhr = null;
+                      st.className = 'st err';
+                      st.textContent = 'Annulé';
+                      resolve('cancelled');
+                    };
+                    xhr.open('POST', '/upload?' + params);
                     xhr.setRequestHeader('X-Diptyk-Code', code.value);
-                    xhr.send(fd);
+                    xhr.send(form);
                   });
                 }
-                sendBtn.onclick = async () => {
-                  if (!files.length) return;
-                  if (!/^[0-9]{8}$/.test(code.value)) { code.focus(); return; }
-                  sendBtn.disabled = true;
-                  let ok = 0;
-                  for (let i = 0; i < files.length; i++) {
-                    summaryEl.textContent = 'Envoi ' + (i + 1) + ' / ' + files.length + '…';
-                    if (await uploadOne(files[i], i, null)) ok++;
-                  }
-                  summaryEl.textContent = 'Terminé : ' + ok + ' / ' + files.length + ' transféré(s).';
+
+                cancelBtn.onclick = function () {
+                  cancelled = true;
+                  const xhr = activeXhr;
+                  activeXhr = null;
+                  if (xhr) { try { xhr.abort(); } catch (_) {} }
+                  cancelBtn.disabled = true;
                   sendBtn.disabled = false;
+                  summaryEl.textContent = 'Transfert annulé.';
+                  files.forEach(function (_, index) {
+                    const st = document.getElementById('st-' + index);
+                    if (st && st.dataset.done !== '1') {
+                      st.className = 'st err';
+                      st.textContent = 'Annulé';
+                    }
+                  });
+                };
+
+                sendBtn.onclick = async function () {
+                  if (!files.length || sending) return;
+                  if (!/^[0-9]{8}$/.test(code.value)) { code.focus(); return; }
+                  sending = true;
+                  cancelled = false;
+                  sendBtn.disabled = true;
+                  cancelBtn.disabled = false;
+                  let ok = 0;
+                  for (let index = 0; index < files.length; index++) {
+                    if (cancelled) break;
+                    summaryEl.textContent = 'Envoi ' + (index + 1) + ' / ' + files.length + '…';
+                    if (await uploadOne({ file: files[index], index: index }) === 'ok') ok++;
+                  }
+                  let refreshed = false;
+                  try {
+                    const response = await fetch('/finish', { method: 'POST', headers: { 'X-Diptyk-Code': code.value } });
+                    refreshed = response.ok;
+                  } catch (_) {}
+                  sending = false;
+                  cancelBtn.disabled = true;
+                  sendBtn.disabled = false;
+                  summaryEl.textContent = cancelled
+                    ? 'Annulé · ' + ok + ' / ' + files.length + ' transféré(s).'
+                    : 'Terminé : ' + ok + ' / ' + files.length + ' transféré(s).';
+                  if (!refreshed) summaryEl.textContent += ' Relance l’analyse sur la Thor.';
                 };
               </script>
             </body>
