@@ -20,6 +20,11 @@
         <package android:name="dev.eden.eden_emulator" />
         <package android:name="org.vita3k.emulator" />
         <package android:name="com.retroarch.aarch64" />
+        <!-- Allow querying all launcher apps (MAIN + LAUNCHER) without QUERY_ALL_PACKAGES -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

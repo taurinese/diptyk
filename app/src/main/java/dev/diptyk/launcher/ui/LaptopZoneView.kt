@@ -15,6 +15,7 @@ enum class LaptopAction(val title: String, val subtitle: String, val badge: Stri
     MOONLIGHT("Moonlight", "PC Streaming · Sunshine / Artemis", "STREAM"),
     OBTAINIUM("Obtainium", "Mises à jour des émulateurs", "MAJ"),
     RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser les dossiers de jeux", "SYNC"),
+    ANDROID_APPS("Applications Android", "Jeux installés et paramètres système", "APPS"),
     STORAGE("Dossiers de jeux", "Stockage interne, microSD et autorisations", "ROM"),
     WIFI_DROP("Wi-Fi Drop", "Démarrer ou arrêter le transfert sur un réseau de confiance", "OFF"),
     HOME_LAUNCHER("Accueil par défaut", "Définir dip/tyk comme launcher Android", "HOME"),
