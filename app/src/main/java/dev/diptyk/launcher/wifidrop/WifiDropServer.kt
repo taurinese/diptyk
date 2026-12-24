@@ -82,6 +82,7 @@ class WifiDropServer(
         currentProgress.value = value?.takeIf { activeUploads[input] == it } ?: activeUploads.values.lastOrNull()
     }
 
+    private var resumes = ResumableImports()
     private val pendingFiles = mutableListOf<File>()
     private val clients = mutableSetOf<Socket>()
     private var failures = 0
@@ -112,6 +113,7 @@ class WifiDropServer(
             Thread(runnable, "diptyk-wifidrop-worker").apply { isDaemon = true }
         }
         workerPool = pool
+        resumes = ResumableImports()
         running.set(true)
         _events.tryEmit(TransferEvent.ServerStarted(socket.localPort))
 
@@ -152,6 +154,7 @@ class WifiDropServer(
         workerPool?.shutdownNow()
         clients.forEach { runCatching { it.close() } }
         clients.clear()
+        resumes.close()
         activeUploads.clear()
         currentProgress.value = null
         workerPool = null
@@ -210,8 +213,9 @@ class WifiDropServer(
                 method == "GET" && path == "/" -> {
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_HTML)
                 }
-                method == "POST" && (path == "/upload" || path == "/finish") -> {
-                    if (!paired(headers["x-diptyk-code"])) {
+                method == "POST" && (path == "/upload" || path == "/finish" || path == "/resume") -> {
+                    val session = synchronized(this) { resumes.takeIf { paired(headers["x-diptyk-code"]) } }
+                    if (session == null) {
                         writeResponse(output, 403, "Forbidden", "application/json", """{"error":"pairing_required"}""")
                         return
                     }
@@ -221,7 +225,10 @@ class WifiDropServer(
                             writeResponse(output, 200, "OK", "application/json", """{"status":"ok"}""")
                         } else {
                             try {
-                                handleMultipartUpload(input, output, headers, query["target"], query["collision"], query["batch"] == "1")
+                                if (path == "/resume") {
+                                    val length = headers["content-length"]?.toLongOrNull() ?: throw IOException()
+                                    handleResume(session, query, length, input, output)
+                                } else handleMultipartUpload(input, output, headers, query["target"], query["collision"], query["batch"] == "1")
                             } finally {
                                 updateProgress(input, null)
                             }
@@ -233,6 +240,59 @@ class WifiDropServer(
                 else -> {
                     writeResponse(output, 404, "Not Found", "text/plain", "Not Found")
                 }
+            }
+        }
+    }
+
+    private fun handleResume(
+        session: ResumableImports, query: Map<String, String>, length: Long,
+        input: InputStream, output: OutputStream,
+    ) {
+        fun respond(status: Int, json: String) {
+            val reason = when (status) {
+                200 -> "OK"
+                409 -> "Conflict"
+                415 -> "Unsupported Media Type"
+                else -> "Bad Request"
+            }
+            writeResponse(output, status, reason, "application/json", json)
+        }
+        val id = query["id"]?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: throw IOException()
+        if (query["cancel"] == "1" && length == 0L) {
+            session.cancel(id)
+            return respond(200, """{"cancelled":true}""")
+        }
+        val name = query["name"]?.takeIf { it.isNotBlank() && it == RomExtensionRouter.sanitizeFilename(it) }
+            ?: throw IOException()
+        val total = query["total"]?.toLongOrNull()?.takeIf { it > 0 } ?: throw IOException()
+        val target = query["target"] ?: RomExtensionRouter.existingTrackTarget(storageRoot, name)
+        if (CoverImport.accepts(name) || extensionOf(name) == "zip" || target == "bios") {
+            return respond(415, """{"error":"unsupported"}""")
+        }
+        if (target != null && SystemRegistry.byFolderName(target) == null) throw IOException()
+        val route = RomExtensionRouter.route(name, target)
+        when (route) {
+            is RouteDecision.Ambiguous ->
+                return respond(409, """{"error":"ambiguous","candidates":${candidateFolders(route.candidates)}}""")
+            is RouteDecision.InvalidTarget -> return respond(409, invalidTargetJson(route))
+            is RouteDecision.Unsupported -> return respond(415, """{"error":"unsupported"}""")
+            is RouteDecision.Direct -> {
+                if (route.systemId == null) throw IOException()
+                val destination = RomExtensionRouter.destinationFile(storageRoot, route.relativeDir, name) ?: throw IOException()
+                val collision = query["collision"]
+                if (collision != null && collision != "replace" && collision != "keep") throw IOException()
+                val request = ResumableImports.Request(destination, total, collision)
+                val response = if ("offset" !in query && length == 0L) session.probe(id, request)
+                else {
+                    val offset = query["offset"]?.toLongOrNull() ?: throw IOException()
+                    session.receive(id, request, offset, length, input) { percent ->
+                        updateProgress(input, TransferProgress(name, percent))
+                    }
+                }
+                response.saved?.let {
+                    reportBatch(listOf(Received(it, route.systemId, total)), query["batch"] == "1")
+                }
+                respond(response.status, response.body)
             }
         }
     }
@@ -648,7 +708,7 @@ class WifiDropServer(
                 <p>Glisse tes jeux, BIOS, ZIP et jaquettes. Pour une jaquette, utilise le nom exact du jeu avec .png, .jpg ou .webp (4 Mio max).</p>
                 <label class="dropzone" id="dropzone" for="file">
                   <strong>Glisse tes fichiers ici ou clique pour choisir un lot</strong>
-                  <span>Multi-fichiers supporté · les .zip 3DS/DS/GC/PS2 sont décompressés automatiquement</span>
+                  <span>Reprise des jeux hors ZIP dès 8 Mio · garde cet onglet et la session ouverts</span>
                 </label>
                 <input id="file" type="file" multiple>
                 <input id="folder" type="file" webkitdirectory multiple>
@@ -717,7 +777,10 @@ class WifiDropServer(
                   button.type = 'button';
                   button.className = 'pick';
                   button.textContent = label;
-                  button.onclick = action;
+                  button.onclick = function () {
+                    if (sending || activeXhr) return;
+                    action();
+                  };
                   picks.appendChild(button);
                 }
 
@@ -735,7 +798,8 @@ class WifiDropServer(
                 }
 
                 function addFiles(list) {
-                  if (sending) return;
+                  if (sending || activeXhr) return;
+                  files.forEach(discard);
                   // A cover is matched only after its companion game is published.
                   const artwork = file => /[.](png|jpe?g|webp)$/i.test(file.name);
                   files = Array.from(list).sort((a, b) => Number(artwork(a)) - Number(artwork(b)));
@@ -758,12 +822,12 @@ class WifiDropServer(
                     st.textContent = 'Doublon';
                     addChoice(picks, 'Garder les deux', function () {
                       job.collision = 'keep';
-                      uploadOne(job);
+                      retry(job);
                     });
                     addChoice(picks, 'Remplacer', function () {
                       if (confirm('Remplacer ' + job.file.name + ' ?')) {
                         job.collision = 'replace';
-                        uploadOne(job);
+                        retry(job);
                       }
                     });
                     return 'conflict';
@@ -783,13 +847,135 @@ class WifiDropServer(
                     addChoice(picks, candidate.toUpperCase(), function () {
                       job.target = candidate;
                       job.collision = null;
-                      uploadOne(job);
+                      retry(job);
                     });
                   });
                   return 'conflict';
                 }
 
+                const partials = new Map();
+
+                function discard(file) {
+                  const id = partials.get(file);
+                  if (!id) return;
+                  partials.delete(file);
+                  fetch('/resume?id=' + id + '&cancel=1', {
+                    method: 'POST', headers: { 'X-Diptyk-Code': code.value }
+                  }).catch(function () {});
+                }
+
+                async function finishBatch() {
+                  try {
+                    const response = await fetch('/finish', { method: 'POST', headers: { 'X-Diptyk-Code': code.value } });
+                    return response.ok;
+                  } catch (_) { return false; }
+                }
+
+                async function retry(job) {
+                  if (sending || activeXhr) return;
+                  sendBtn.disabled = true;
+                  cancelBtn.disabled = false;
+                  cancelled = false;
+                  try {
+                    // A previous response may have been lost after the server queued the completed file.
+                    if (await uploadOne(job) === 'ok' && !await finishBatch()) {
+                      summaryEl.textContent = 'Relance l’analyse sur la Thor.';
+                    }
+                  }
+                  finally { sendBtn.disabled = false; cancelBtn.disabled = true; }
+                }
+
+                function resumeUpload(job, target) {
+                  const file = job.file;
+                  let id = partials.get(file);
+                  if (!id) {
+                    const bytes = crypto.getRandomValues(new Uint8Array(16));
+                    id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+                    partials.set(file, id);
+                  }
+                  const params = new URLSearchParams({ id: id, name: file.name, total: file.size });
+                  if (target) params.set('target', target);
+                  if (sending) params.set('batch', '1');
+                  if (job.collision) params.set('collision', job.collision);
+                  const idx = job.index;
+                  const st = document.getElementById('st-' + idx);
+                  const picks = document.getElementById('picks-' + idx);
+                  picks.innerHTML = '';
+                  st.dataset.done = '';
+                  st.className = 'st';
+                  st.textContent = 'Vérification…';
+                  return new Promise(function (resolve) {
+                    function interrupted(message) {
+                      activeXhr = null;
+                      st.textContent = message;
+                      st.className = 'st err';
+                      addChoice(picks, 'Reprendre', function () { retry(job); });
+                      addChoice(picks, 'Annuler', function () {
+                        discard(file);
+                        picks.innerHTML = '';
+                        st.textContent = 'Annulé';
+                      });
+                      resolve('rejected');
+                    }
+                    function request(offset) {
+                      const probe = offset === undefined;
+                      const xhr = new XMLHttpRequest();
+                      activeXhr = xhr;
+                      if (!probe) params.set('offset', offset);
+                      const start = Date.now();
+                      xhr.upload.onprogress = function (event) {
+                        if (probe || !event.loaded) return;
+                        const done = offset + event.loaded;
+                        const remaining = Math.ceil((file.size - done) * (Date.now() - start) / event.loaded / 1000);
+                        st.textContent = Math.min(99, Math.floor(done * 100 / file.size)) + '% · ' +
+                          (remaining > 0 ? remaining + ' s restant' : 'finalisation');
+                      };
+                      xhr.onerror = function () { interrupted('Connexion interrompue'); };
+                      xhr.onabort = function () {
+                        activeXhr = null;
+                        discard(file);
+                        st.textContent = 'Annulé';
+                        resolve('cancelled');
+                      };
+                      xhr.onload = function () {
+                        activeXhr = null;
+                        const payload = parseJson(xhr.responseText);
+                        if (xhr.status === 200 && payload.complete === true) {
+                          partials.delete(file);
+                          st.dataset.done = '1';
+                          st.className = 'st ok';
+                          st.textContent = 'OK';
+                          resolve('ok');
+                        } else if (xhr.status === 200 && probe && Number.isSafeInteger(payload.offset) &&
+                                   payload.offset >= 0 && payload.offset < file.size) {
+                          request(payload.offset);
+                        } else if (xhr.status === 409 &&
+                                   ['ambiguous', 'invalid_target', 'duplicate'].includes(payload.error)) {
+                          partials.delete(file);
+                          resolve(handleConflict(job, idx, st, picks, payload));
+                        } else if (xhr.status === 415) {
+                          partials.delete(file);
+                          st.textContent = 'Format incompatible';
+                          resolve('rejected');
+                        } else {
+                          interrupted(xhr.status === 403 ? 'Vérifie le code' :
+                            (payload.error === 'limit' ? 'Quatre transferts en attente' : 'Transfert suspendu'));
+                        }
+                      };
+                      xhr.open('POST', '/resume?' + params);
+                      xhr.setRequestHeader('X-Diptyk-Code', code.value);
+                      xhr.send(probe ? null : file.slice(offset));
+                    }
+                    request();
+                  });
+                }
+
                 function uploadOne(job) {
+                  const target = job.target || inferTarget(job.file);
+                  if (target !== 'bios' && job.file.size >= 8 * 1024 * 1024 &&
+                      !/[.](zip|png|jpe?g|webp)$/i.test(job.file.name)) {
+                    return resumeUpload(job, target);
+                  }
                   return new Promise(function (resolve) {
                     const idx = job.index;
                     const st = document.getElementById('st-' + idx);
@@ -797,7 +983,6 @@ class WifiDropServer(
                     picks.innerHTML = '';
                     st.className = 'st';
                     st.dataset.done = '';
-                    const target = job.target || inferTarget(job.file);
                     const params = new URLSearchParams();
                     if (sending) params.set('batch', '1');
                     if (target) params.set('target', target);
@@ -842,7 +1027,7 @@ class WifiDropServer(
                         }
                         if (xhr.status === 415 && /\.zip$/i.test(job.file.name)) {
                           for (const id of ['arcade','neogeo','psvita']) {
-                            addChoice(picks, id.toUpperCase(), function () { job.target = id; uploadOne(job); });
+                            addChoice(picks, id.toUpperCase(), function () { job.target = id; retry(job); });
                           }
                         }
                         showSkipped(idx, payload.skippedEntries || []);
@@ -885,7 +1070,7 @@ class WifiDropServer(
                 };
 
                 sendBtn.onclick = async function () {
-                  if (!files.length || sending) return;
+                  if (!files.length || sending || activeXhr) return;
                   if (!/^[0-9]{8}$/.test(code.value)) { code.focus(); return; }
                   sending = true;
                   cancelled = false;
@@ -894,14 +1079,12 @@ class WifiDropServer(
                   let ok = 0;
                   for (let index = 0; index < files.length; index++) {
                     if (cancelled) break;
+                    const state = document.getElementById('st-' + index);
+                    if (state.dataset.done === '1' && state.classList.contains('ok')) { ok++; continue; }
                     summaryEl.textContent = 'Envoi ' + (index + 1) + ' / ' + files.length + '…';
                     if (await uploadOne({ file: files[index], index: index }) === 'ok') ok++;
                   }
-                  let refreshed = false;
-                  try {
-                    const response = await fetch('/finish', { method: 'POST', headers: { 'X-Diptyk-Code': code.value } });
-                    refreshed = response.ok;
-                  } catch (_) {}
+                  const refreshed = await finishBatch();
                   sending = false;
                   cancelBtn.disabled = true;
                   sendBtn.disabled = false;

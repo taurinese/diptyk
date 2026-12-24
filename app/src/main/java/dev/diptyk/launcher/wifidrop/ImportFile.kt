@@ -59,7 +59,7 @@ internal object ImportFile {
     }
 
     @Synchronized
-    private fun publish(temp: File, destination: File, collision: String?): File? {
+    fun publish(temp: File, destination: File, collision: String?): File? {
         var target = destination
         var n = 2
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
