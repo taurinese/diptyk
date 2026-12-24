@@ -44,23 +44,7 @@ class LaunchOverrideStore(
 
     private fun read(key: String): LaunchTarget? {
         val raw = prefs.getString(key, null) ?: return null
-        if (raw.length > MAX_VALUE_LENGTH) return null
-        val parts = raw.split(SEPARATOR)
-        return when (parts.firstOrNull()) {
-            KIND_STANDALONE -> {
-                val packageName = parts.getOrNull(1)
-                if (parts.size != 2 || packageName == null || !isValidPackageName(packageName)) return null
-                LaunchTarget.Standalone(packageName)
-            }
-            KIND_RETROARCH -> {
-                val packageName = parts.getOrNull(1)
-                val coreId = parts.getOrNull(2)
-                if (parts.size != 3 || packageName == null || coreId == null) return null
-                if (!isValidPackageName(packageName) || !RetroArchCores.isKnown(coreId)) return null
-                LaunchTarget.RetroArchCore(packageName, coreId)
-            }
-            else -> null
-        }
+        return decode(raw)
     }
 
     private fun write(key: String, target: LaunchTarget) {
@@ -73,6 +57,26 @@ class LaunchOverrideStore(
 
     companion object {
         const val DEFAULT_PREFS_NAME = "diptyk_emulator_overrides"
+
+        internal fun decode(raw: String): LaunchTarget? {
+            if (raw.length > MAX_VALUE_LENGTH) return null
+            val parts = raw.split(SEPARATOR)
+            return when (parts.firstOrNull()) {
+                KIND_STANDALONE -> {
+                    val packageName = parts.getOrNull(1)
+                    if (parts.size != 2 || packageName == null || !isValidPackageName(packageName)) return null
+                    LaunchTarget.Standalone(packageName)
+                }
+                KIND_RETROARCH -> {
+                    val packageName = parts.getOrNull(1)
+                    val coreId = parts.getOrNull(2)
+                    if (parts.size != 3 || packageName == null || coreId == null) return null
+                    if (!isValidPackageName(packageName) || !RetroArchCores.isKnown(coreId)) return null
+                    LaunchTarget.RetroArchCore(packageName, coreId)
+                }
+                else -> null
+            }
+        }
 
         private const val SYSTEM_PREFIX = "system:"
         private const val GAME_PREFIX = "game:"

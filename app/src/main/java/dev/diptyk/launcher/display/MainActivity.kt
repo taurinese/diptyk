@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
+    private val backups = dev.diptyk.launcher.backup.BackupDocuments(this)
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
     private val storage by lazy { StorageRoots(this) }
@@ -132,6 +133,11 @@ class MainActivity : AppCompatActivity() {
 
         consolePreferences = ConsolePreferences(this)
         launcherSettings = LauncherSettings(this)
+        val filter = getSharedPreferences(LauncherSettings.DEFAULT_PREFS_NAME, MODE_PRIVATE)
+            .getString("shelf_filter", null)
+        lastInteractionSnapshot = InteractionUiSnapshot(
+            shelfFilterMode = ShelfFilterMode.entries.firstOrNull { it.name == filter } ?: ShelfFilterMode.ALL
+        )
         metadataStore = LibraryMetadataStore(this)
         coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
@@ -193,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         isActivityStarted = false
         detachSecondaryDisplay()
         teardownPrimarySurface()
+        backups.close()
         super.onDestroy()
     }
 
@@ -276,6 +283,7 @@ class MainActivity : AppCompatActivity() {
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
+            LaptopAction.BACKUP -> backups.show(activeShelfView?.filterMode ?: lastInteractionSnapshot.shelfFilterMode)
             LaptopAction.EMULATORS -> {
                 val system = dev.diptyk.launcher.library.SystemRegistry.byFolderName(launcherState.uiState.value.activeConsoleId) ?: return
                 val game = activeShelfView?.controller?.selectedGame
