@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
-| **E11 — Reliable library and transfers** | `v0.4.0` | 5/5 | Done |
+| **E11 — Reliable library and transfers** | `v0.4.0` | 6/6 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 4/4 | Done |
 | **E14 — Daily use** | `v0.7.0` | 10/10 | Done |
@@ -48,6 +48,7 @@
 | [E11-03 — Discover games and diagnose storage across internal and removable volumes](./tickets/E11-03-storage.md) | `P0` | `M` | **Done** | — | ##51 |
 | [E11-04 — Swap studio and interaction roles on the actual displays](./tickets/E11-04-display.md) | `P0` | `M` | **Done** | — | ##52 |
 | [E11-05 — Import folders, track sets and ZIP batches with explicit target checks](./tickets/E11-05-batch.md) | `P0` | `M` | **Done** | — | ##67 |
+| [E11-06 — Receive local game covers through the paired Wi-Fi Drop session](./tickets/E11-06-cover-drop.md) | `P0` | `M` | **Done** | — | ##93 |
 
 ## E12 — Scalable shelf and index
 

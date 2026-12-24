@@ -44,11 +44,13 @@ import dev.diptyk.launcher.ui.LaptopZoneView
 import dev.diptyk.launcher.ui.TopStudioView
 import android.view.InputDevice
 import android.view.MotionEvent
+import dev.diptyk.launcher.ui.ShelfWindow
 import dev.diptyk.launcher.ui.ShelfInput
 import dev.diptyk.launcher.ui.ZoneInputHandler
 import dev.diptyk.launcher.update.AppUpdateChecker
 import dev.diptyk.launcher.update.UpdateCheckResult
 import dev.diptyk.launcher.wifidrop.LanAddressResolver
+import dev.diptyk.launcher.wifidrop.CoverImport
 import dev.diptyk.launcher.wifidrop.WifiDropServer
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -501,7 +503,21 @@ class MainActivity : AppCompatActivity() {
         val server = WifiDropServer(
             port = WifiDropServer.DEFAULT_PORT,
             onBatchReceived = { files ->
+                val covers = files.filter { CoverImport.accepts(it.name) }
+                    .mapTo(hashSetOf()) { it.parentFile?.name to it.nameWithoutExtension }
                 runOnUiThread {
+                    if (covers.isNotEmpty()) {
+                        activeShelfView?.let { shelf ->
+                            val center = shelf.controller.selectedIndex
+                            val radius = ShelfWindow.CAPACITY / 2
+                            for (i in center - radius..center + radius) {
+                                val game = shelf.controller.games.getOrNull(i) ?: continue
+                                if ((game.systemId.folderName to game.romFile.nameWithoutExtension) in covers) {
+                                    shelf.refreshCover(game)
+                                }
+                            }
+                        }
+                    }
                     updateTransferStatus(resources.getQuantityString(R.plurals.received_files, files.size, files.size))
                     rescanLibraryAsync(afterTransfer = true)
                 }
