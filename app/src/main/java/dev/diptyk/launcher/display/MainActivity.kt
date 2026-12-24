@@ -276,6 +276,15 @@ class MainActivity : AppCompatActivity() {
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
+            LaptopAction.EMULATORS -> {
+                val system = dev.diptyk.launcher.library.SystemRegistry.byFolderName(launcherState.uiState.value.activeConsoleId) ?: return
+                val game = activeShelfView?.controller?.selectedGame
+                val labels = listOfNotNull(system.displayName, game?.title).toTypedArray()
+                android.app.AlertDialog.Builder(this).setTitle("Émulateur")
+                    .setItems(labels) { _, i ->
+                        dev.diptyk.launcher.launch.EmulatorSettingsDialog(this, system.id, game.takeIf { i == 1 }).show()
+                    }.show()
+            }
             LaptopAction.STORAGE -> storage.edit(this) { rescanLibraryAsync() }
             LaptopAction.WIFI_DROP -> when {
                 wifiDropServer?.isRunning == true -> stopWifiDropServer()
