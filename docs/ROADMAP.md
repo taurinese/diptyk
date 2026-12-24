@@ -12,3 +12,10 @@ The release target is AYN Thor on Android 13. A milestone requires device eviden
 - v1.0.0 — Thor validation, migration rehearsal, signed APK, GitHub Releases and Obtainium.
 
 Other devices and a dedicated single-screen interface are deferred. No gameplay video, music, telemetry or required accounts.
+
+## Remaining validation and implementation
+
+- **Transfers** — Verify cancellation, duplicates and multi-GB heap growth on the Thor. Byte-level resume, transfer history and dedicated artwork uploads are pending. Archive extraction currently handles ZIP.
+- **Library** — Check scan speed and memory with 10,000 entries on internal and removable storage. Regional edition grouping, preferred editions and native emulator resume are incomplete.
+- **Studio** — Check both screen assignments, input, 60 FPS inspection, cold start below 2.5 seconds and battery use. Dedicated renders for the four new systems and additional artwork types remain open.
+- **Daily use** — Verify all installed emulator targets, Android games, language coverage, home recovery and backup restoration. Follow [release preparation](RELEASE.md) before any signing or publication.

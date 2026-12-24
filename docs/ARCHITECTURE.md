@@ -3,18 +3,19 @@
 ## Module Boundaries & Directory Layout
 - `app/src/main/java/dev/diptyk/launcher/`
   - `display/` — `MainActivity` (top display `0`), `BottomPresentation` (secondary display `4`), display-lifecycle listener
-  - `state/` — Shared `LauncherState` (`StateFlow`: active zone `TV|SHELF|PC`, active console, selected game, server status) synchronizing both screens
-  - `library/` — ROM filesystem scanner (`/sdcard/ROMs/<system>/`), extension router, boxart cache & Libretro Thumbnails fetcher
+  - `state/` — Shared `LauncherState` (`StateFlow`: active zone `TV|SHELF|PC`, active console, secondary display connection) synchronizing both screens
+  - `library/` — multi-root scanner and Room index, extension router, boxart cache & Libretro Thumbnails fetcher
   - `launch/` — Explicit Android `Intent` launchers per emulator package (`Dolphin`, `ARMSX2`, `DuckStation`, `PPSSPP`, `Flycast`, `Azahar`, `MelonDS`, `Eden`, `Vita3K`, `RetroArch`, `Moonlight`, `Obtainium`)
   - `wifidrop/` — On-demand embedded HTTP server (streaming multipart upload, extension auto-sort, minimal web drop UI)
+  - `apps/` and `backup/` — Android app discovery and versioned settings documents
   - `ui/` — Top studio host + Bottom 3D shelf host + `Odin Controller` gamepad key/axis mapper
 - `app/src/main/assets/` — Bundled Cycles studio renders (`studio/<console>_<state>.webp`) & 3D shelf viewer assets
 
 ## Decided Technical Choices (ADRs)
 - **ADR-001 — Native Kotlin Dual-Display Shell**: Use Android `DisplayManager` + `Presentation` API in Kotlin so Display `0` (`1920×1080`) and Display `4` (`1240×1080`) run as one synchronized process with direct Android `Intent` launching and native gamepad input. Trade-off: requires Android SDK / Gradle build.
-- **ADR-002 — Cycles Renders for Top Studio, Real-Time 3D for Bottom Shelf**: Top screen cross-fades Blender Cycles lighting-state renders (photorealistic grain/shadows at 120 FPS, ~0% GPU load). Bottom screen renders real-time interactive 3D boxes on a smoked-walnut shelf. Trade-off: adding a new console requires rendering its 3 Cycles lighting variants (~15 s in Blender).
+- **ADR-002 — Studio** uses pre-rendered Cycles lighting variants with cross-fades. The selected screenshot can be projected over the TV. New consoles can reuse a studio until dedicated art is ready.
 - **ADR-003 — On-Demand Embedded HTTP Server for Wi-Fi Drop**: The laptop starts a local HTTP server on explicit request. Each session has a temporary code. ZXing Core 3.5.3 (Apache-2.0) encodes the LAN address and a URL fragment locally without a camera or a web service. Closing the laptop zone disconnects clients. Use a trusted network because HTTP does not encrypt payloads.
-- **ADR-004 — Google Filament (Vulkan PBR) for Bottom 3D Shelf**: Render the interactive single-row walnut shelf and `.glb` game cases natively on Display `4` using Google Filament (`filament-android` + `gltfio-android`) for Cycles-grade PBR (Clearcoat, IBL, ACES Filmic), 120 FPS, and minimal RAM footprint (< 50 MB). Trade-off: higher initial setup boilerplate than WebView.
+- **ADR-004 — Shelf** uses Filament and gltfio for Vulkan rendering of the active game cases. The interaction host can move to either display. Check memory use and frame timing on the Thor.
 - **ADR-005 — Strict TDD & CI Quality Gates**: Every ticket is implemented Red → Green → Refactor (JUnit 5 + Robolectric), enforced by `.github/workflows/ci.yml` on `main` and `dev`.
 
 ## Simplicity Gate & Constraints
@@ -22,8 +23,10 @@
 - Offline-first: launcher must work 100% offline once covers are cached.
 - No abstraction layers without ≥ 2 concrete callers.
 
-## Open Questions
-- **OQ-002**: Cover scraper fallback when a ROM filename doesn't match Libretro No-Intro naming (fuzzy match vs ScreenScraper API key in `v0.2.0`).
+## User data and artwork
+Game IDs link metadata, favorites, progress, sessions and per-console selection. Local image overrides take precedence over cached Libretro covers. Missing art uses a generated fallback. A download is capped at 4 MiB. Local artwork paths stay on the device.
+
+The Android document picker exports a versioned JSON allowlist. Restore validates the document before writing each preferences file in sequence. The writes are not a cross-file transaction. Keep a separate copy before restoring. See [release preparation](RELEASE.md).
 
 ## Import durability and tests
 Each file is staged on its destination volume. A complete multipart trailer or the ZIP entry size and CRC must validate before publication. Atomic replacement is opt-in for individual files. ZIP imports keep the first successful copy and skip collisions. Transactions are per file, so an error in a later entry can leave earlier imports available.

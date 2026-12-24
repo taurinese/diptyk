@@ -3,6 +3,19 @@
 All notable changes to **dip/tyk** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Configurable roots, recursive scanning, Room index, local M3U grouping and a nine-slot 3D shelf.
+- Global library search, collections, progress, game details, local screenshots and per-console selection.
+- Four additional platforms, installed Android games, emulator overrides, session estimates and portable settings backups.
+- French and English controls, optional sound and vibration, stick navigation and touch actions.
+- Manual release checks for external signing, certificate verification and draft preparation.
+
+### Changed
+- Wi-Fi Drop requires an explicit session with a temporary code. Uploads use staging, collision handling and batch refresh.
+- Screen swap moves content and controls together. See the [roadmap](docs/ROADMAP.md) for hardware checks and remaining work.
+
 ## [0.3.1] — 2026-12-06
 
 ### Added
