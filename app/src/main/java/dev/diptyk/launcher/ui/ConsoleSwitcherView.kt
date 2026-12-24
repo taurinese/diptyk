@@ -2,12 +2,15 @@ package dev.diptyk.launcher.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,6 +20,8 @@ import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.library.SystemSpec
 import dev.diptyk.launcher.library.TvStyle
+import dev.diptyk.launcher.state.ConsolePreferences
+import dev.diptyk.launcher.state.LauncherLanguage
 import kotlin.math.hypot
 
 object ConsoleGameFilter {
@@ -51,8 +56,13 @@ class ConsoleSwitcherView(
     val activeBrand: Brand
         get() = controller.activeBrand
 
-    var activeConsoleId: String = "gc"
-        private set
+    private var activeConsole = controller.selectedSystem
+    val activeConsoleId: String
+        get() = activeConsole.id.folderName
+
+    private val preferences = context.getSharedPreferences(ConsolePreferences.DEFAULT_PREFS_NAME, Context.MODE_PRIVATE)
+    private val french = LauncherLanguage.wrap(context).resources.configuration.locales[0].language == "fr"
+    private fun tr(fr: String, en: String) = if (french) fr else en
 
     private val gameCounts = mutableMapOf<SystemId, Int>()
     private val brandTabs = mutableMapOf<Brand, TextView>()
@@ -81,9 +91,31 @@ class ConsoleSwitcherView(
     }
 
     private val promptView = TextView(context).apply {
-        text = "◀▶ Console   ·   L2/R2 Marque   ·   A Sélectionner"
+        text = tr(
+            "◀▶ Console   ·   L2/R2 Marque   ·   A Sélectionner",
+            "◀▶ Console   ·   L2/R2 Brand   ·   A Select",
+        )
         setTextColor(Color.parseColor("#99FFFFFF"))
         textSize = 11f
+    }
+
+    private val hideEmptyControl = CheckBox(context).apply {
+        text = tr("X  ·  Masquer les consoles vides", "X  ·  Hide empty consoles")
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        buttonTintList = ColorStateList.valueOf(Color.parseColor("#A5D6FF"))
+        minHeight = (48 * resources.displayMetrics.density).toInt()
+        isChecked = preferences.getBoolean(KEY_HIDE_EMPTY_CONSOLES, false)
+        setOnCheckedChangeListener { _, checked ->
+            preferences.edit().putBoolean(KEY_HIDE_EMPTY_CONSOLES, checked).apply()
+            updateVisibility()
+        }
+    }
+
+    private val emptyHint = TextView(context).apply {
+        text = tr("Aucun jeu détecté, toutes les consoles sont affichées.", "No games found. Showing all consoles.")
+        setTextColor(Color.parseColor("#CCFFFFFF"))
+        textSize = 12f
     }
 
     private var downX = 0f
@@ -159,7 +191,14 @@ class ConsoleSwitcherView(
         }
 
         footer.addView(metaCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        footer.addView(promptView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        val controls = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            addView(hideEmptyControl)
+            addView(emptyHint)
+            addView(promptView)
+        }
+        footer.addView(controls, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
         setOnTouchListener { _, e -> handleTouch(e) }
@@ -199,6 +238,21 @@ class ConsoleSwitcherView(
         return true
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // A confirms the carousel even when the checkbox has keyboard focus.
+        val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_X -> if (pressed) toggleHideEmptyConsoles()
+            KeyEvent.KEYCODE_BUTTON_A -> if (pressed) confirmSelection()
+            else -> return super.dispatchKeyEvent(event)
+        }
+        return true
+    }
+
+    fun toggleHideEmptyConsoles() {
+        hideEmptyControl.performClick()
+    }
+
     fun moveFocus(delta: Int) {
         controller.step(delta)
         refreshChrome()
@@ -206,38 +260,43 @@ class ConsoleSwitcherView(
 
     fun cycleBrand(delta: Int) {
         controller.cycleBrand(delta)
-        filamentRenderer.rebuildConsoles(controller.systems)
         refreshChrome()
     }
 
     fun selectBrand(brand: Brand) {
         if (brand == controller.activeBrand) return
         controller.selectBrand(brand)
-        filamentRenderer.rebuildConsoles(controller.systems)
         refreshChrome()
     }
 
     fun confirmSelection() {
-        val chosen = focusedSystem.id.folderName
-        activeConsoleId = chosen
+        activeConsole = focusedSystem
         refreshChrome()
-        onSelectConsole(chosen)
+        onSelectConsole(activeConsoleId)
     }
 
     fun setActiveConsoleId(consoleId: String) {
-        val normalized = consoleId.trim().lowercase()
-        activeConsoleId = normalized
-        val brandChanged = controller.setActiveConsoleId(normalized)
-        if (brandChanged) {
-            filamentRenderer.rebuildConsoles(controller.systems)
-        }
+        val spec = SystemRegistry.byFolderName(consoleId.trim()) ?: return
+        if (!controller.isVisible(spec)) return
+        activeConsole = spec
+        controller.setActiveConsoleId(activeConsoleId)
         refreshChrome()
     }
 
     fun setGameCounts(counts: Map<SystemId, Int>) {
         gameCounts.clear()
         gameCounts.putAll(counts)
-        refreshChrome()
+        updateVisibility()
+    }
+
+    private fun updateVisibility() {
+        controller.updateVisibility(gameCounts, hideEmptyControl.isChecked)
+        if (!controller.isVisible(activeConsole)) {
+            // Notify the host so the studio, saved console and shelf follow the fallback.
+            confirmSelection()
+        } else {
+            refreshChrome()
+        }
     }
 
     fun gameCountFor(systemId: SystemId): Int = gameCounts[systemId] ?: 0
@@ -258,8 +317,11 @@ class ConsoleSwitcherView(
     }
 
     private fun refreshChrome() {
+        emptyHint.visibility = if (hideEmptyControl.isChecked && gameCounts.values.none { it > 0 }) VISIBLE else GONE
         brandTabs.forEach { (brand, tab) ->
             val selected = brand == controller.activeBrand
+            tab.visibility = if (brand in controller.brands) VISIBLE else GONE
+            tab.isSelected = selected
             tab.setTextColor(
                 if (selected) Color.parseColor("#FAFAFA") else Color.parseColor("#66FFFFFF"),
             )
@@ -273,9 +335,9 @@ class ConsoleSwitcherView(
         val spec = focusedSystem
         val count = gameCountFor(spec.id)
         val countSuffix = when (count) {
-            0 -> "Aucun jeu"
-            1 -> "1 jeu"
-            else -> "$count jeux"
+            0 -> tr("Aucun jeu", "No games")
+            1 -> tr("1 jeu", "1 game")
+            else -> tr("$count jeux", "$count games")
         }
         titleView.text = spec.displayName
         subtitleView.text = "${spec.emulatorLabel} · $countSuffix"
@@ -289,5 +351,9 @@ class ConsoleSwitcherView(
             cornerRadius = 999f
             setColor(if (isOled) Color.parseColor("#1AA5D6FF") else Color.parseColor("#1AF5C28B"))
         }
+    }
+
+    companion object {
+        const val KEY_HIDE_EMPTY_CONSOLES = "hide_empty_consoles"
     }
 }

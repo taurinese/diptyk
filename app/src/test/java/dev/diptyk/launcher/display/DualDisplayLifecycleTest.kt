@@ -268,4 +268,24 @@ class DualDisplayLifecycleTest {
         second.dismiss()
         controller.pause().stop().destroy()
     }
+
+    @Test
+    fun consoleFilterOnPresentationRespondsOnceAndSurvivesBackup() {
+        ShadowDisplayManager.addDisplay("w1240dp-h1080dp")
+        val owner = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = owner.get()
+        activity.applyLibraryGames(listOf(GameEntry("ps2:a", SystemId.PS2, "A", "A", File("a.chd"))))
+        activity.launcherState.selectZone(StudioZone.TV)
+        val key = KeyEvent.KEYCODE_BUTTON_X
+        assertTrue(activity.onKeyDown(key, null))
+        assertTrue(activity.onKeyDown(key, KeyEvent(1L, 2L, KeyEvent.ACTION_DOWN, key, 1)))
+        assertEquals("ps2", activity.launcherState.uiState.value.activeConsoleId)
+        val prefs = activity.getSharedPreferences(dev.diptyk.launcher.state.ConsolePreferences.DEFAULT_PREFS_NAME, 0)
+        val backup = dev.diptyk.launcher.backup.SettingsBackup(activity)
+        val saved = backup.exportJson()
+        prefs.edit().remove("hide_empty_consoles").apply()
+        backup.importJson(saved)
+        assertTrue(prefs.getBoolean("hide_empty_consoles", false))
+        owner.pause().stop().destroy()
+    }
 }

@@ -236,6 +236,10 @@ class MainActivity : AppCompatActivity() {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { switcher.moveFocus(1); return true }
                     KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_DPAD_UP -> { switcher.cycleBrand(-1); return true }
                     KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_DPAD_DOWN -> { switcher.cycleBrand(1); return true }
+                    KeyEvent.KEYCODE_BUTTON_X -> {
+                        if ((event?.repeatCount ?: 0) == 0) switcher.toggleHideEmptyConsoles()
+                        return true
+                    }
                     KeyEvent.KEYCODE_BUTTON_A -> { switcher.confirmSelection(); return true }
                     KeyEvent.KEYCODE_BUTTON_B -> { launcherState.selectZone(StudioZone.SHELF); return true }
                 }
