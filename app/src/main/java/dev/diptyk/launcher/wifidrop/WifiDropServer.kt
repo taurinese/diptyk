@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.io.BufferedInputStream
@@ -24,6 +26,8 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal data class TransferProgress(val filename: String, val percent: Int)
 
 sealed class TransferEvent {
     data class ServerStarted(val port: Int) : TransferEvent()
@@ -67,6 +71,17 @@ class WifiDropServer(
 ) {
     @Volatile var sessionCode = ""
         private set
+    private val activeUploads = mutableMapOf<InputStream, TransferProgress>()
+    private val currentProgress = MutableStateFlow<TransferProgress?>(null)
+    internal val progress = currentProgress.asStateFlow()
+
+    @Synchronized
+    private fun updateProgress(input: InputStream, value: TransferProgress?) {
+        if (value == null) activeUploads.remove(input)
+        else if (running.get() && !Thread.currentThread().isInterrupted) activeUploads[input] = value
+        currentProgress.value = value?.takeIf { activeUploads[input] == it } ?: activeUploads.values.lastOrNull()
+    }
+
     private val pendingFiles = mutableListOf<File>()
     private val clients = mutableSetOf<Socket>()
     private var failures = 0
@@ -137,6 +152,8 @@ class WifiDropServer(
         workerPool?.shutdownNow()
         clients.forEach { runCatching { it.close() } }
         clients.clear()
+        activeUploads.clear()
+        currentProgress.value = null
         workerPool = null
         acceptThread?.interrupt()
         acceptThread = null
@@ -203,7 +220,11 @@ class WifiDropServer(
                             flushBatch()
                             writeResponse(output, 200, "OK", "application/json", """{"status":"ok"}""")
                         } else {
-                            handleMultipartUpload(input, output, headers, query["target"], query["collision"], query["batch"] == "1")
+                            try {
+                                handleMultipartUpload(input, output, headers, query["target"], query["collision"], query["batch"] == "1")
+                            } finally {
+                                updateProgress(input, null)
+                            }
                         }
                     } catch (_: IOException) {
                         writeResponse(output, 400, "Bad Request", "application/json", """{"error":"incomplete_or_storage_error"}""")
@@ -274,6 +295,8 @@ class WifiDropServer(
         fun receive(destination: File): File? =
             ImportFile.receive(destination, input, payloadSize, collision, validate = { temp ->
                 if (isCover) CoverImport.validate(temp, extensionOf(safeName))
+            }, progress = { percent ->
+                updateProgress(input, TransferProgress(safeName, percent))
             }) { out ->
                 val trailer = ByteArray((remaining - payloadSize).toInt())
                 java.io.DataInputStream(input).readFully(trailer)

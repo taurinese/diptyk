@@ -144,4 +144,5 @@
     <string name="history_empty">No files received yet</string>
     <string name="history_clear">Clear history</string>
     <string name="history_confirm">Clear transfer history on this device? Imported files will remain in place.</string>
+    <string name="wifi_progress">%1$d%% · %2$s</string>
 </resources>

@@ -146,4 +146,5 @@
     <string name="history_empty">Aucun fichier reçu</string>
     <string name="history_clear">Effacer l’historique</string>
     <string name="history_confirm">Effacer l’historique des transferts sur cet appareil ? Les fichiers importés seront conservés.</string>
+    <string name="wifi_progress">%1$d %% · %2$s</string>
 </resources>
