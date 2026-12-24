@@ -5,9 +5,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Environment
-import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.StorageRoots
 import dev.diptyk.launcher.library.SystemId
 import org.junit.Before
 import org.junit.Assert.assertEquals
@@ -28,18 +28,10 @@ class EmulatorLauncherOverrideTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val store = LaunchOverrideStore(app)
 
-    /**
-     * Robolectric gives every test method its own external storage temp dir while FileProvider
-     * caches its path strategy per authority, so the cache has to be dropped to get the real
-     * content:// URI of the file created by this test.
-     */
     @Before
-    fun resetFileProviderCache() {
-        runCatching {
-            val cache = FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            (cache.get(null) as MutableMap<String, Any?>).clear()
-        }
+    fun configureTestRoot() {
+        val root = File(Environment.getExternalStorageDirectory(), "ROMs")
+        assertTrue(StorageRoots(app).save(listOf(root.path)))
     }
 
     private fun game(sys: SystemId, filename: String): GameEntry {
