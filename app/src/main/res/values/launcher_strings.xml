@@ -71,4 +71,11 @@
     <string name="backup_title">Backup</string>
     <string name="backup_description">Export or restore settings and game preferences</string>
     <string name="backup_badge">JSON</string>
+    <string name="resume_title">Last game</string>
+    <string name="resume_description">Relaunch in the selected emulator</string>
+    <string name="resume_badge">PLAY</string>
+    <string name="resume_success">Launching %1$s</string>
+    <string name="resume_failed">Could not relaunch %1$s</string>
+    <string name="resume_missing">Game not found · %1$s</string>
+    <string name="resume_empty">No recent games</string>
 </resources>
