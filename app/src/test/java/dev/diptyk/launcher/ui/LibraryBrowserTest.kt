@@ -152,4 +152,26 @@ class LibraryBrowserTest {
         assertFalse(other.isShowing)
         assertEquals(listOf(echo), chosen)
     }
+
+    @Test
+    fun metadataEditorFromLongPressRetainsSourceAndChangesTheDisplayedTitle() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val dialog = LibraryBrowser(activity, games, metadata, {}, Dispatchers.Main.immediate)
+        var edited: String? = null
+        dialog.onMetadataChanged = { edited = it }
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 3, 3)
+        val editor = ShadowDialog.getLatestDialog() as AlertDialog
+        editor.findViewById<EditText>(android.R.id.edit).setText("  Renamed  ")
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(alpha.id, edited)
+        val store = dev.diptyk.launcher.library.GameMetadataStore(activity)
+        val result = store.applyTitles(games).single { it.id == alpha.id }
+        assertEquals(alpha.copy(title = "Renamed"), result)
+        store.clear(alpha.id)
+        assertEquals(games, store.applyTitles(games))
+    }
 }
