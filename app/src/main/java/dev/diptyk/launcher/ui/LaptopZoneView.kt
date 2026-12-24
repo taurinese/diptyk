@@ -41,7 +41,9 @@ class LaptopZoneView(
     private val onAction: (LaptopAction) -> Unit = {},
 ) : FrameLayout(context) {
 
-    private val strings = LauncherLanguage.wrap(context).resources
+    private val localized = LauncherLanguage.wrap(context)
+    private val strings = localized.resources
+    private val statusStrip = ThorStatusStrip(context, localized)
     val actions: List<LaptopAction> = LaptopAction.entries
 
     var focusedIndex: Int = 0
@@ -130,6 +132,7 @@ class LaptopZoneView(
             actionsContainer.addView(holder.root)
         }
 
+        content.addView(statusStrip)
         content.addView(dropCard)
         content.addView(actionsContainer)
         scrollView.addView(content)
@@ -190,6 +193,7 @@ class LaptopZoneView(
 
     fun setLastTransfer(message: String) {
         lastTransferView.text = message
+        statusStrip.refreshStorage()
     }
 
     fun setSwapScreensState(enabled: Boolean) {
