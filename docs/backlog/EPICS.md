@@ -10,7 +10,7 @@
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
 | **E11 — Reliable library and transfers** | `v0.4.0` | 5/5 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
-| **E13 — Library navigation** | `v0.6.0` | 3/3 | Done |
+| **E13 — Library navigation** | `v0.6.0` | 4/4 | Done |
 | **E14 — Daily use** | `v0.7.0` | 9/9 | Done |
 | **E15 — Studio and artwork** | `v0.8.0` | 5/5 | Done |
 | **E16 — Polish and accessibility** | `v0.9.0` | 3/3 | Done |
@@ -63,6 +63,7 @@
 | [E13-01 — Browse and organize games across consoles](./tickets/E13-01-browser.md) | `P0` | `M` | **Done** | — | ##54 |
 | [E13-02 — Group local playlists and verified disc tracks during discovery](./tickets/E13-02-playlists.md) | `P0` | `M` | **Done** | — | ##70 |
 | [E13-03 — Hide empty systems without losing carousel focus](./tickets/E13-03-hide-empty.md) | `P0` | `M` | **Done** | — | ##79 |
+| [E13-04 — Navigate larger shelves and rotate cases with the Odin sticks](./tickets/E13-04-controller.md) | `P0` | `M` | **Done** | — | ##87 |
 
 ## E14 — Daily use
 
