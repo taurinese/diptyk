@@ -1,12 +1,14 @@
 package dev.diptyk.launcher.ui
 
+import androidx.annotation.StringRes
+import dev.diptyk.launcher.R
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.state.LibraryMetadataStore
 
-enum class ShelfFilterMode(val label: String) {
-    ALL("TOUS"),
-    FAVORITES("FAVORIS"),
-    RECENTS("RÉCENTS"),
+enum class ShelfFilterMode(@StringRes val label: Int) {
+    ALL(R.string.shelf_all),
+    FAVORITES(R.string.shelf_favorites),
+    RECENTS(R.string.shelf_recent),
 }
 
 object ShelfFilter {
