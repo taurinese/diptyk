@@ -2,6 +2,7 @@ package dev.diptyk.launcher.library
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.Collections
 
@@ -18,11 +19,19 @@ class CoverFetcher(private val coverCache: CoverCache) {
         onCoverReady: (GameEntry, File) -> Unit,
     ) = withContext(Dispatchers.IO) {
         for (game in games) {
-            if (coverCache.resolveLocalOnly(game) != null) continue
+            ensureActive()
             if (!inFlight.add(game.id)) continue
             try {
                 val candidates = candidateNames(game.rawFileName)
-                val file = coverCache.resolveWithCandidates(game, candidates)
+                val file = try {
+                    if (coverCache.resolveLocalOnly(game) != null) continue
+                    coverCache.resolveWithCandidates(game, candidates) { ensureActive() }
+                } catch (_: java.io.IOException) {
+                    continue
+                } catch (_: SecurityException) {
+                    continue
+                }
+                ensureActive()
                 if (file != null) {
                     onCoverReady(game, file)
                 }
