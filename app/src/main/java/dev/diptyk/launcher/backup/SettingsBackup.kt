@@ -427,7 +427,11 @@ class SettingsBackup internal constructor(
 
         private val ALLOWLIST: Map<String, StoreSpec> = linkedMapOf(
             ConsolePreferences.DEFAULT_PREFS_NAME to StoreSpec { key ->
-                if (key == ConsolePreferences.KEY_ACTIVE_CONSOLE_ID) ValueKind.CONSOLE_ID else null
+                when (key) {
+                    ConsolePreferences.KEY_ACTIVE_CONSOLE_ID -> ValueKind.CONSOLE_ID
+                    "hide_empty_consoles" -> ValueKind.BOOL
+                    else -> null
+                }
             },
             LauncherSettings.DEFAULT_PREFS_NAME to StoreSpec { key ->
                 when (key) {

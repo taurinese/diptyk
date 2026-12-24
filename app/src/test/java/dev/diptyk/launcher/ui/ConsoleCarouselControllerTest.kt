@@ -5,9 +5,50 @@ import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Test
 
 class ConsoleCarouselControllerTest {
+
+    @Test
+    fun `filtered navigation uses registry order and ignores hidden or unknown console requests`() {
+        val controller = ConsoleCarouselController()
+        val counts = mapOf(SystemId.ARCADE to 2, SystemId.GBA to 1, SystemId.WII to 3, SystemId.PSX to 0)
+        controller.updateVisibility(counts, hideEmpty = true)
+        assertEquals(listOf(Brand.NINTENDO, Brand.ARCADE), controller.brands)
+        assertEquals(listOf(SystemId.WII, SystemId.GBA), controller.systems.map { it.id })
+        controller.step(-1)
+        assertEquals(SystemId.GBA, controller.selectedSystem.id)
+        controller.selectBrand(Brand.SONY)
+        controller.setActiveConsoleId("gc")
+        controller.setActiveConsoleId("psx")
+        controller.setActiveConsoleId("unknown")
+        assertEquals(SystemId.GBA, controller.selectedSystem.id)
+        controller.dragScroll(500f)
+        controller.snapToSelected()
+        assertEquals(SystemId.WII, controller.selectedSystem.id)
+        controller.cycleBrand(-1)
+        assertEquals(SystemId.ARCADE, controller.selectedSystem.id)
+        controller.cycleBrand(1)
+        assertEquals(SystemId.WII, controller.selectedSystem.id)
+    }
+
+    @Test
+    fun `same brand membership changes reindex focus and camera even when group size stays constant`() {
+        val controller = ConsoleCarouselController()
+        controller.setActiveConsoleId("psp")
+        controller.updateVisibility(mapOf(SystemId.PS2 to 1, SystemId.PSP to 1), hideEmpty = true)
+        assertEquals(1, controller.selectedIndex)
+        assertEquals(ConsoleCarouselController.CONSOLE_SPACING, controller.targetCameraX, 0.001f)
+        controller.updateVisibility(mapOf(SystemId.PSP to 2, SystemId.PSVITA to 1), hideEmpty = true)
+        assertEquals(listOf(SystemId.PSP, SystemId.PSVITA), controller.systems.map { it.id })
+        assertEquals(SystemId.PSP, controller.selectedSystem.id)
+        assertEquals(0f, controller.targetCameraX, 0.001f)
+        controller.updateVisibility(emptyMap(), hideEmpty = true)
+        assertEquals(SystemRegistry.brands, controller.brands)
+        assertEquals(SystemId.PSP, controller.selectedSystem.id)
+        assertEquals(2, controller.selectedIndex)
+    }
+
 
     @Test
     fun `groups all 22 emulated consoles across the six carousel groups`() {

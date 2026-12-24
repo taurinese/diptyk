@@ -1,6 +1,7 @@
 package dev.diptyk.launcher.ui
 
 import dev.diptyk.launcher.library.Brand
+import dev.diptyk.launcher.library.SystemId
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.library.SystemSpec
 import kotlin.math.sin
@@ -20,11 +21,17 @@ data class ConsolePose(
  */
 class ConsoleCarouselController {
 
-    var activeBrand: Brand = Brand.NINTENDO
+    private val catalog = SystemRegistry.brands.associateWith(SystemRegistry::byBrand)
+    private var groups = catalog
+
+    var brands = SystemRegistry.brands
         private set
 
-    var systems: List<SystemSpec> = SystemRegistry.byBrand(activeBrand)
+    var activeBrand: Brand = brands.first()
         private set
+
+    val systems: List<SystemSpec>
+        get() = groups.getValue(activeBrand)
 
     var selectedIndex: Int = 0
         private set
@@ -35,16 +42,33 @@ class ConsoleCarouselController {
     val selectedSystem: SystemSpec
         get() = systems[selectedIndex]
 
+    fun updateVisibility(counts: Map<SystemId, Int>, hideEmpty: Boolean) {
+        // A pending scan or empty library must always leave a navigable carousel.
+        val next = if (hideEmpty) {
+            catalog.mapValues { (_, specs) -> specs.filter { (counts[it.id] ?: 0) > 0 } }
+                .filterValues { it.isNotEmpty() }
+                .ifEmpty { catalog }
+        } else catalog
+        if (groups == next) return
+
+        val focused = selectedSystem
+        groups = next
+        brands = groups.keys.toList()
+        if (activeBrand !in groups) activeBrand = brands.first()
+        selectedIndex = systems.indexOf(focused).coerceAtLeast(0)
+        snapToSelected()
+    }
+
+    fun isVisible(spec: SystemSpec): Boolean = spec in groups[spec.brand].orEmpty()
+
     fun selectBrand(brand: Brand) {
-        if (brand == activeBrand && systems.isNotEmpty()) return
+        if (brand == activeBrand || brand !in groups) return
         activeBrand = brand
-        systems = SystemRegistry.byBrand(brand)
         selectedIndex = 0
         targetCameraX = 0f
     }
 
     fun cycleBrand(delta: Int) {
-        val brands = SystemRegistry.brands
         val idx = brands.indexOf(activeBrand).coerceAtLeast(0)
         val next = brands[Math.floorMod(idx + delta, brands.size)]
         selectBrand(next)
@@ -69,13 +93,12 @@ class ConsoleCarouselController {
     }
 
     fun setActiveConsoleId(consoleId: String): Boolean {
-        val spec = SystemRegistry.byFolderName(consoleId) ?: return false
+        val spec = SystemRegistry.byFolderName(consoleId.trim()) ?: return false
+        if (!isVisible(spec)) return false
         val brandChanged = spec.brand != activeBrand
         activeBrand = spec.brand
-        systems = SystemRegistry.byBrand(activeBrand)
-        val idx = systems.indexOfFirst { it.id == spec.id }
-        selectedIndex = if (idx >= 0) idx else 0
-        targetCameraX = selectedIndex * CONSOLE_SPACING
+        selectedIndex = systems.indexOf(spec)
+        snapToSelected()
         return brandChanged
     }
 

@@ -48,7 +48,9 @@ class FilamentConsoleRenderer(
     private var resourceLoader: ResourceLoader? = null
     private var materialProvider: MaterialProvider? = null
 
-    private val consoleAssets = mutableListOf<FilamentAsset>()
+    private var renderedSystems: List<SystemSpec> = emptyList()
+    // Keep the carousel index even if a model fails to load.
+    private val consoleAssets = mutableMapOf<Int, FilamentAsset>()
     private val lightEntities = mutableListOf<Int>()
 
     private var currentCamX = 0f
@@ -105,9 +107,6 @@ class FilamentConsoleRenderer(
         assetLoader = AssetLoader(eng, materialProvider!!, EntityManager.get())
         resourceLoader = ResourceLoader(eng)
 
-        rebuildConsoles(controller.systems)
-        currentCamX = controller.targetCameraX
-
         uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
             renderCallback = object : UiHelper.RendererCallback {
                 override fun onNativeWindowChanged(surface: Surface) {
@@ -154,27 +153,30 @@ class FilamentConsoleRenderer(
         lightEntities.add(rim)
     }
 
-    fun rebuildConsoles(systems: List<SystemSpec>) {
+    private fun syncConsoles() {
+        val systems = controller.systems
+        if (renderedSystems == systems) return
         val loader = assetLoader ?: return
         val res = resourceLoader ?: return
         val sc = scene ?: return
 
-        consoleAssets.forEach { asset ->
+        consoleAssets.values.forEach { asset ->
             sc.removeEntities(asset.entities)
             loader.destroyAsset(asset)
         }
         consoleAssets.clear()
 
-        systems.forEach { spec ->
+        systems.forEachIndexed { index, spec ->
             val bytes = runCatching {
                 context.assets.open(spec.consoleModelAsset).use { it.readBytes() }
-            }.getOrNull() ?: return@forEach
-            val asset = loader.createAsset(ByteBuffer.wrap(bytes)) ?: return@forEach
+            }.getOrNull() ?: return@forEachIndexed
+            val asset = loader.createAsset(ByteBuffer.wrap(bytes)) ?: return@forEachIndexed
             res.loadResources(asset)
             asset.releaseSourceData()
             sc.addEntities(asset.entities)
-            consoleAssets.add(asset)
+            consoleAssets[index] = asset
         }
+        renderedSystems = systems
         currentCamX = controller.targetCameraX
     }
 
@@ -196,6 +198,8 @@ class FilamentConsoleRenderer(
         val r = renderer ?: return
         val v = view ?: return
 
+        // Reconcile on the rendering thread, including same-brand changes made while paused.
+        syncConsoles()
         if (startTimeNanos == 0L) startTimeNanos = frameTimeNanos
         val elapsedSec = (frameTimeNanos - startTimeNanos) / 1_000_000_000f
 
@@ -208,8 +212,7 @@ class FilamentConsoleRenderer(
         )
 
         val tm = eng.transformManager
-        consoleAssets.forEachIndexed { idx, asset ->
-            if (idx >= controller.systems.size) return@forEachIndexed
+        consoleAssets.forEach { (idx, asset) ->
             val pose = controller.poseFor(idx, elapsedSec)
             buildTransform(tmpMatrix, pose)
             val inst = tm.getInstance(asset.root)
@@ -235,11 +238,12 @@ class FilamentConsoleRenderer(
         uiHelper = null
         val eng = engine ?: return
         val loader = assetLoader
-        consoleAssets.forEach { asset ->
+        consoleAssets.values.forEach { asset ->
             scene?.removeEntities(asset.entities)
             loader?.destroyAsset(asset)
         }
         consoleAssets.clear()
+        renderedSystems = emptyList()
         resourceLoader?.destroy()
         assetLoader?.destroy()
         materialProvider?.destroyMaterials()
