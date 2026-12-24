@@ -22,7 +22,9 @@ import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
 import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.RegionalEditionIndex
 import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.state.EditionPreferenceStore
 import dev.diptyk.launcher.state.GameProgressStore
 import dev.diptyk.launcher.state.GameStatus
 import dev.diptyk.launcher.state.LibraryMetadataStore
@@ -51,8 +53,17 @@ class LibraryBrowser internal constructor(
     private val overrides = dev.diptyk.launcher.library.GameMetadataStore(context)
     private var editor: GameMetadataEditorDialog? = null
     private val progress = GameProgressStore(context)
+    private val editionPrefs = EditionPreferenceStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val index by lazy { scope.async(worker) { LibraryBrowserIndex(games, metadata, progress, overrides.searchDetails()) } }
+    private var editions = RegionalEditionIndex(emptyList())
+    private val catalog by lazy {
+        scope.async(worker) {
+            Catalog(
+                LibraryBrowserIndex(games, metadata, progress, overrides.searchDetails()),
+                RegionalEditionIndex(games),
+            )
+        }
+    }
     private var query: Job? = null
     private var menu: AlertDialog? = null
     private var filter: LibraryFilter = LibraryFilter.All
@@ -67,6 +78,12 @@ class LibraryBrowser internal constructor(
 
     private fun tr(fr: String, en: String) = if (french) fr else en
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+
+    /** Both indexes are built off the UI thread; the browser awaits them before showing rows. */
+    private data class Catalog(
+        val index: LibraryBrowserIndex,
+        val editions: RegionalEditionIndex,
+    )
 
     private fun label(status: GameStatus) = when (status) {
         GameStatus.BACKLOG -> tr("À jouer", "To play")
@@ -185,9 +202,10 @@ class LibraryBrowser internal constructor(
         val text = search.text.toString()
         val selection = filter
         query = scope.launch {
-            val catalog = index.await()
-            details = catalog.details
-            matches = withContext(worker) { catalog.find(text, selection) }
+            val cat = catalog.await()
+            editions = cat.editions
+            details = cat.index.details
+            matches = withContext(worker) { cat.index.find(text, selection) }
             adapter.notifyDataSetChanged()
             summary.text = if (matches.isEmpty()) tr("Aucun résultat", "No matches") else
                 "${matches.size}   ·   " + tr("A Choisir   X ou appui long Modifier   Y Filtrer", "A Choose   X or hold Edit   Y Filter")
@@ -215,7 +233,7 @@ class LibraryBrowser internal constructor(
         if (matches.isEmpty()) return
         val snapshot = matches
         scope.launch {
-            val letters = withContext(worker) { index.await().letters(snapshot) }
+            val letters = withContext(worker) { catalog.await().index.letters(snapshot) }
             if (matches !== snapshot || menu?.isShowing == true) return@launch
             options("A–Z", letters.keys.toList()) {
                 rows.requestFocusFromTouch()
@@ -226,12 +244,14 @@ class LibraryBrowser internal constructor(
 
     private fun edit(game: GameEntry) {
         val favorite = metadata.isFavorite(game.id)
-        val actions = listOf(
+        val hasEditions = editions.hasEditions(game.id)
+        val actions = mutableListOf(
             if (favorite) tr("Retirer des favoris", "Remove favorite") else tr("Ajouter aux favoris", "Add favorite"),
             tr("Progression", "Progress"),
             "Collections",
             tr("Modifier la fiche", "Edit game details"),
         )
+        if (hasEditions) actions += tr("Éditions régionales", "Regional editions")
         options(game.title, actions) { selected ->
             when (selected) {
                 0 -> { metadata.toggleFavorite(game.id); refresh(game) }
@@ -250,6 +270,43 @@ class LibraryBrowser internal constructor(
                         onMetadataChanged(game.id)
                         dismiss()
                     })
+                }
+                4 -> if (hasEditions) editions(game)
+            }
+        }
+    }
+
+    /** Show related regional editions; tap one to set it as the persistent preferred edition. */
+    private fun editions(game: GameEntry) {
+        val group = editions.groupOf(game.id) ?: return
+        val preferredId = editionPrefs.preferred(group.key)
+        // Only offer "Open preferred" when the stored ID is an actual member of this group.
+        val preferredMember = group.members.firstOrNull { it.game.id == preferredId }
+        val items = group.members.map { member ->
+            val marker = if (member.game.id == preferredId) "▶  " else "     "
+            "$marker${member.regionLabel}"
+        }.toMutableList()
+        val openIndex = if (preferredMember != null) {
+            items += tr("▶ Ouvrir l'édition préférée", "▶ Open preferred")
+            items.size - 1
+        } else -1
+        val clearIndex = if (preferredId != null) {
+            items += tr("Effacer la préférence", "Clear preference")
+            items.size - 1
+        } else -1
+        options("${game.title} — ${tr("Éditions", "Editions")}", items) { selected ->
+            when {
+                selected < group.members.size -> {
+                    editionPrefs.setPreferred(group.key, group.members[selected].game.id)
+                    refresh(game)
+                }
+                selected == openIndex && preferredMember != null -> {
+                    dismiss()
+                    onChoose(preferredMember.game)
+                }
+                selected == clearIndex -> {
+                    editionPrefs.clear(group.key)
+                    refresh(game)
                 }
             }
         }
@@ -334,7 +391,13 @@ class LibraryBrowser internal constructor(
             val game = getItem(position)
             row.text = buildString {
                 if (metadata.isFavorite(game.id)) append("★  ")
+                val group = editions.groupOf(game.id)
+                val preferredId = group?.let { editionPrefs.preferred(it.key) }
+                if (game.id == preferredId) append("▶  ")
                 append(game.title)
+                group?.members?.firstOrNull { it.game.id == game.id }?.let { member ->
+                    append("  [").append(member.regionLabel).append("]")
+                }
                 append("\n").append(SystemRegistry.specFor(game.systemId).displayName)
                 details[game.id]?.let { info ->
                     info.year?.let { append("   ·   ").append(it) }
