@@ -1,7 +1,9 @@
 package dev.diptyk.launcher.ui
 
 import android.content.Context
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.opengl.Matrix
 import android.view.Choreographer
 import android.view.Surface
@@ -25,16 +27,16 @@ import com.google.android.filament.android.TextureHelper
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
+import com.google.android.filament.gltfio.FilamentInstance
 import com.google.android.filament.gltfio.Gltfio
 import com.google.android.filament.gltfio.MaterialProvider
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.GameEntry
-import dev.diptyk.launcher.library.SystemRegistry
+import kotlinx.coroutines.Job
 import java.nio.ByteBuffer
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.abs
 
 /**
  * Native Google Filament (Vulkan PBR) renderer for the single-row smoked-walnut 3D shelf.
@@ -58,9 +60,27 @@ class FilamentShelfRenderer(
     private var materialProvider: MaterialProvider? = null
 
     private var shelfAsset: FilamentAsset? = null
-    private val caseAssets = mutableListOf<FilamentAsset>()
-    private val caseGameIds = mutableListOf<String>()
-    private val coverTextures = mutableListOf<Texture>()
+    private class CaseModel(val asset: FilamentAsset, val free: ArrayDeque<FilamentInstance>)
+    private class Case(val model: CaseModel, val instance: FilamentInstance) {
+        var request: Job? = null
+        var texture: Texture? = null
+        var game: GameEntry? = null
+    }
+
+    private val models = mutableMapOf<String, CaseModel>()
+    private val cases = ShelfWindow(::acquireCase, ::releaseCase, ::bindCase)
+    private var lastSelection = -1
+    private var covers: ShelfCoverLoader? = null
+    private val uploadHandler = Handler(Looper.getMainLooper())
+    private var placeholder: Texture? = null
+    private val frames = ShelfFrameState()
+    private val sampler by lazy {
+        TextureSampler(
+            TextureSampler.MinFilter.LINEAR,
+            TextureSampler.MagFilter.LINEAR,
+            TextureSampler.WrapMode.CLAMP_TO_EDGE,
+        )
+    }
     private val lightEntities = mutableListOf<Int>()
 
     private var currentCamX = 0f
@@ -119,6 +139,10 @@ class FilamentShelfRenderer(
         assetLoader = AssetLoader(eng, materialProvider!!, EntityManager.get())
         resourceLoader = ResourceLoader(eng)
 
+        covers = ShelfCoverLoader(coverCache)
+        placeholder = uploadTexture(eng, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF181B24.toInt())
+        })
         loadShelfGeometry()
         rebuildCases(controller.games)
 
@@ -127,6 +151,7 @@ class FilamentShelfRenderer(
                 override fun onNativeWindowChanged(surface: Surface) {
                     swapChain?.let { eng.destroySwapChain(it) }
                     swapChain = eng.createSwapChain(surface)
+                    frames.invalidate()
                 }
 
                 override fun onDetachedFromSurface() {
@@ -138,6 +163,7 @@ class FilamentShelfRenderer(
                 }
 
                 override fun onResized(width: Int, height: Int) {
+                    frames.invalidate()
                     view?.viewport = Viewport(0, 0, width, height)
                     val aspect = width.toDouble() / height.coerceAtLeast(1).toDouble()
                     camera?.setProjection(32.0, aspect, 0.05, 10.0, Camera.Fov.VERTICAL)
@@ -182,77 +208,85 @@ class FilamentShelfRenderer(
     }
 
     fun rebuildCases(games: List<GameEntry>) {
-        val eng = engine ?: return
-        val loader = assetLoader ?: return
-        val res = resourceLoader ?: return
-        val sc = scene ?: return
+        if (engine == null) return
+        lastSelection = controller.selectedIndex
+        cases.update(games, lastSelection)
+        frames.invalidate()
+    }
 
-        caseAssets.forEach { asset ->
-            sc.removeEntities(asset.entities)
-            loader.destroyAsset(asset)
-        }
-        caseAssets.clear()
-        caseGameIds.clear()
-        coverTextures.forEach { eng.destroyTexture(it) }
-        coverTextures.clear()
+    fun refreshCover(game: GameEntry) = cases.refresh(game)
 
-        games.forEach { game ->
-            val fmt = SystemRegistry.specFor(game.systemId).caseFormat
-            val bytes = runCatching { context.assets.open(fmt.modelAsset).use { it.readBytes() } }.getOrNull()
-                ?: return@forEach
-            val asset = loader.createAsset(ByteBuffer.wrap(bytes)) ?: return@forEach
+    // One shared mesh per GLB. The nine instances have independent materials and transforms.
+    private fun loadModel(path: String): CaseModel? {
+        val loader = assetLoader ?: return null
+        val res = resourceLoader ?: return null
+        val bytes = runCatching { context.assets.open(path).use { it.readBytes() } }.getOrNull()
+            ?: return null
+        val instances = arrayOfNulls<FilamentInstance>(ShelfWindow.CAPACITY)
+        val asset = loader.createInstancedAsset(ByteBuffer.wrap(bytes), instances) ?: return null
+        return try {
             res.loadResources(asset)
-            applyCoverTexture(eng, asset, game)
             asset.releaseSourceData()
-            sc.addEntities(asset.entities)
-            caseAssets.add(asset)
-            caseGameIds.add(game.id)
+            CaseModel(asset, ArrayDeque(instances.requireNoNulls().asList()))
+        } catch (_: RuntimeException) {
+            loader.destroyAsset(asset)
+            null
         }
     }
 
-    /**
-     * Live-updates the cover texture of a visible 3D game case without rebuilding the Filament engine.
-     */
-    fun refreshCover(game: GameEntry) {
+    private fun acquireCase(path: String): Case? {
+        val model = models.getOrPut(path) { loadModel(path) ?: return null }
+        val instance = model.free.removeFirst()
+        scene?.addEntities(instance.entities)
+        return Case(model, instance)
+    }
+
+    private fun releaseCase(slot: Case) {
+        slot.request?.cancel()
+        scene?.removeEntities(slot.instance.entities)
+        setCover(slot, null)
+        slot.model.free.addLast(slot.instance)
+    }
+
+    private fun bindCase(slot: Case, game: GameEntry) {
+        slot.request?.cancel()
+        if (slot.game != game) setCover(slot, null)
+        slot.game = game
         val eng = engine ?: return
-        val idx = caseGameIds.indexOf(game.id)
-        if (idx < 0 || idx >= caseAssets.size) return
-        applyCoverTexture(eng, caseAssets[idx], game)
+        slot.request = covers?.load(game) { bitmap ->
+            setCover(slot, uploadTexture(eng, bitmap))
+            frames.invalidate()
+        }
     }
 
-    private fun applyCoverTexture(eng: Engine, asset: FilamentAsset, game: GameEntry) {
-        val file = coverCache.resolveLocalOnly(game)
-        val bmp = if (file != null) {
-            BitmapFactory.decodeFile(file.absolutePath) ?: FallbackCoverGenerator.generate(game)
-        } else {
-            FallbackCoverGenerator.generate(game)
-        }
-        val tex = Texture.Builder()
-            .width(bmp.width)
-            .height(bmp.height)
+    private fun uploadTexture(eng: Engine, bitmap: Bitmap): Texture {
+        val texture = Texture.Builder()
+            .width(bitmap.width)
+            .height(bitmap.height)
             .levels(1)
             .format(Texture.InternalFormat.SRGB8_A8)
             .build(eng)
-        TextureHelper.setBitmap(eng, tex, 0, bmp)
-        bmp.recycle()
-        coverTextures.add(tex)
+        // The driver may still be reading pixels after setBitmap returns.
+        TextureHelper.setBitmap(eng, texture, 0, bitmap, uploadHandler) { bitmap.recycle() }
+        return texture
+    }
 
-        val sampler = TextureSampler(
-            TextureSampler.MinFilter.LINEAR,
-            TextureSampler.MagFilter.LINEAR,
-            TextureSampler.WrapMode.CLAMP_TO_EDGE,
-        )
-        asset.instance.materialInstances.forEach { mi ->
+    private fun setCover(slot: Case, texture: Texture?) {
+        val next = texture ?: checkNotNull(placeholder)
+        slot.instance.materialInstances.forEach { mi ->
             if (mi.name.contains("CoverArtwork", ignoreCase = true)) {
-                runCatching { mi.setParameter("baseColorIndex", 0) }
-                runCatching { mi.setParameter("baseColorFactor", 1.0f, 1.0f, 1.0f, 1.0f) }
-                runCatching { mi.setParameter("baseColorMap", tex, sampler) }
+                mi.setParameter("baseColorIndex", 0)
+                mi.setParameter("baseColorFactor", 1.0f, 1.0f, 1.0f, 1.0f)
+                mi.setParameter("baseColorMap", next, sampler)
             }
         }
+        slot.texture?.let { engine?.destroyTexture(it) }
+        slot.texture = texture
     }
 
     fun resume() {
         if (isRunning) return
+        frames.invalidate()
         isRunning = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
@@ -268,36 +302,40 @@ class FilamentShelfRenderer(
         val r = renderer ?: return
         val v = view ?: return
 
-        currentCamX += (controller.targetCameraX - currentCamX) * 0.14f
+        if (controller.selectedIndex != lastSelection) rebuildCases(controller.games)
+        if (!frames.beginIfNeeded(controller)) return
+
+        currentCamX = ShelfWindow.nextCameraX(currentCamX, controller.targetCameraX)
         val targetZ = if (controller.isInspecting) 0.56f else 0.63f
-        currentCamZ += (targetZ - currentCamZ) * 0.14f
+        currentCamZ = if (abs(targetZ - currentCamZ) < 0.0001f) targetZ
+            else currentCamZ + (targetZ - currentCamZ) * 0.14f
 
         // Slightly lower lookAt Y so the 3D boxart sits higher in the frame,
         // leaving clean space directly underneath for the centered game title.
         camera?.lookAt(
-            currentCamX.toDouble(), 0.112, currentCamZ.toDouble(),
-            currentCamX.toDouble(), 0.072, 0.0,
+            0.0, 0.112, currentCamZ.toDouble(),
+            0.0, 0.072, 0.0,
             0.0, 1.0, 0.0,
         )
 
         val tm = eng.transformManager
-        caseAssets.forEachIndexed { idx, asset ->
-            if (idx >= controller.games.size) return@forEachIndexed
-            val pose = controller.poseFor(idx)
-            buildTransform(tmpMatrix, pose)
-            val inst = tm.getInstance(asset.root)
+        cases.forEach { index, slot ->
+            buildTransform(tmpMatrix, controller.poseFor(index))
+            val inst = tm.getInstance(slot.instance.root)
             if (inst != 0) tm.setTransform(inst, tmpMatrix)
         }
 
         if (r.beginFrame(sc, frameTimeNanos)) {
             r.render(v)
             r.endFrame()
+            if (currentCamX == controller.targetCameraX && currentCamZ == targetZ) frames.rendered(controller)
         }
     }
 
     private fun buildTransform(out: FloatArray, pose: ShelfPose) {
         Matrix.setIdentityM(out, 0)
-        Matrix.translateM(out, 0, pose.x, pose.y, pose.z)
+        // Scroll the cases past a stationary shelf and lights, even for the 10,000th game.
+        Matrix.translateM(out, 0, pose.x - currentCamX, pose.y, pose.z)
         Matrix.rotateM(out, 0, Math.toDegrees(pose.rotY.toDouble()).toFloat(), 0f, 1f, 0f)
         Matrix.rotateM(out, 0, Math.toDegrees(pose.rotX.toDouble()).toFloat(), 1f, 0f, 0f)
     }
@@ -308,18 +346,18 @@ class FilamentShelfRenderer(
         uiHelper = null
         val eng = engine ?: return
         val loader = assetLoader
-        caseAssets.forEach { asset ->
-            scene?.removeEntities(asset.entities)
-            loader?.destroyAsset(asset)
-        }
-        caseAssets.clear()
+        covers?.close()
+        covers = null
+        cases.clear()
+        models.values.forEach { loader?.destroyAsset(it.asset) }
+        models.clear()
+        placeholder?.let { eng.destroyTexture(it) }
+        placeholder = null
         shelfAsset?.let {
             scene?.removeEntities(it.entities)
             loader?.destroyAsset(it)
         }
         shelfAsset = null
-        coverTextures.forEach { eng.destroyTexture(it) }
-        coverTextures.clear()
         resourceLoader?.destroy()
         assetLoader?.destroy()
         materialProvider?.destroyMaterials()
@@ -327,12 +365,17 @@ class FilamentShelfRenderer(
         lightEntities.forEach {
             scene?.removeEntity(it)
             eng.destroyEntity(it)
+            EntityManager.get().destroy(it)
         }
         lightEntities.clear()
         view?.let { eng.destroyView(it) }
         scene?.let { eng.destroyScene(it) }
         renderer?.let { eng.destroyRenderer(it) }
-        camera?.let { eng.destroyCameraComponent(it.entity) }
+        camera?.let {
+            val entity = it.entity
+            eng.destroyCameraComponent(entity)
+            EntityManager.get().destroy(entity)
+        }
         swapChain?.let { eng.destroySwapChain(it) }
         eng.destroy()
         engine = null

@@ -34,3 +34,6 @@ The Gradle test task runs JUnit Jupiter and Vintage together to keep the existin
 DisplaySwapPlanner maps studio and interaction roles onto the two physical screens. MainActivity destroys mismatched surfaces before creating new ones. InteractionSurfaceHost owns the shelf, carousel and laptop together, including their renderer lifetimes. The saved screen preference drives the assignment at startup.
 
 StorageRoots keeps an ordered list of paths. Scans deduplicate canonical paths and ignore symlinks below configured roots. A serialized scan and short debounce coalesce bursts of import notifications. Removable roots are for reading. Wi-Fi Drop still writes to internal storage.
+
+## Shelf window
+The camera stays near the origin while a ring of nine reusable slots follows the selection. GLB instances share one asset per case format. Two off-thread decoders feed the render thread, downsampling covers and cancelling requests on rebind. Idle frames skip rendering. Device measurements are still required.
