@@ -110,7 +110,7 @@ class RomExtensionRouterTest {
 
             // 2. POST /upload with .rvz streams directly to ROMs/gc/
             val payload = ByteArray(150_000) { (it % 251).toByte() }
-            val rvzStatus = uploadMultipart(port, "/upload", "Metroid Prime.rvz", payload)
+            val rvzStatus = uploadMultipart(server, "/upload", "Metroid Prime.rvz", payload)
             assertEquals(200, rvzStatus)
             val expectedFile = File(root, "ROMs/gc/Metroid Prime.rvz")
             assertTrue("Uploaded file should exist on disk", expectedFile.exists())
@@ -118,11 +118,11 @@ class RomExtensionRouterTest {
             assertEquals(1, received.size)
 
             // 3. POST /upload with ambiguous .chd without target returns 409
-            val conflictStatus = uploadMultipart(port, "/upload", "SOTC.chd", "demo".toByteArray())
+            val conflictStatus = uploadMultipart(server, "/upload", "SOTC.chd", "demo".toByteArray())
             assertEquals(409, conflictStatus)
 
             // 4. POST /upload?target=ps2 with .chd succeeds
-            val ps2Status = uploadMultipart(port, "/upload?target=ps2", "SOTC.chd", "demo".toByteArray())
+            val ps2Status = uploadMultipart(server, "/upload?target=ps2", "SOTC.chd", "demo".toByteArray())
             assertEquals(200, ps2Status)
             assertTrue(File(root, "ROMs/ps2/SOTC.chd").exists())
 
@@ -133,7 +133,7 @@ class RomExtensionRouterTest {
                 zos.write("3DS_DATA".toByteArray())
                 zos.closeEntry()
             }
-            val zipStatus = uploadMultipart(port, "/upload", "Fire Emblem.zip", zipOut.toByteArray())
+            val zipStatus = uploadMultipart(server, "/upload", "Fire Emblem.zip", zipOut.toByteArray())
             assertEquals(200, zipStatus)
             val extracted3ds = File(root, "ROMs/n3ds/Fire Emblem Awakening (Europe).3ds")
             assertTrue("Expected auto-extracted .3ds ROM", extracted3ds.exists())
@@ -157,13 +157,14 @@ class RomExtensionRouterTest {
         assertTrue("Server port should refuse connections after stop()", refused)
     }
 
-    private fun uploadMultipart(port: Int, path: String, filename: String, bytes: ByteArray): Int {
+    private fun uploadMultipart(server: WifiDropServer, path: String, filename: String, bytes: ByteArray): Int {
         val boundary = "----DiptykTestBoundary98765"
-        val conn = (URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("http://127.0.0.1:${server.boundPort}$path").openConnection() as HttpURLConnection).apply {
             connectTimeout = 5_000
             readTimeout = 5_000
         }
         conn.requestMethod = "POST"
+        conn.setRequestProperty("X-Diptyk-Code", server.sessionCode)
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         conn.outputStream.use { out ->

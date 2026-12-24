@@ -93,7 +93,7 @@ class MainActivity : AppCompatActivity() {
                 topStudioView.render(ui.activeConsoleId, ui.activeZone)
                 bottomPresentation?.showZone(ui.activeZone)
                 bottomPresentation?.consoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
-                updateWifiDropLifecycle(ui.activeZone)
+                if (ui.activeZone != StudioZone.PC || !ui.secondaryDisplayConnected) stopWifiDropServer()
                 if (ui.activeConsoleId != lastAppliedConsoleId) {
                     lastAppliedConsoleId = ui.activeConsoleId
                     applyFilteredGames(ui.activeConsoleId)
@@ -187,6 +187,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
+            LaptopAction.WIFI_DROP -> if (wifiDropServer?.isRunning == true) stopWifiDropServer() else startWifiDropServer()
             LaptopAction.MOONLIGHT -> launchStandaloneTool(EmulatorLauncher.PKG_MOONLIGHT)
             LaptopAction.OBTAINIUM -> launchStandaloneTool(EmulatorLauncher.PKG_OBTAINIUM)
             LaptopAction.RESCAN_LIBRARY -> {
@@ -266,24 +267,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateWifiDropLifecycle(zone: StudioZone) {
-        if (zone == StudioZone.PC) {
-            startWifiDropServer()
-        } else {
-            stopWifiDropServer()
-        }
-    }
-
     private fun startWifiDropServer() {
-        val existing = wifiDropServer
-        if (existing != null && existing.isRunning) {
-            bottomPresentation?.laptopZoneView?.setServerState(
-                running = true,
-                ipv4 = LanAddressResolver.findLocalIpv4(this),
-                port = existing.boundPort,
-            )
-            return
-        }
         val server = WifiDropServer(
             port = WifiDropServer.DEFAULT_PORT,
             onFileReceived = { file, _ ->
@@ -300,8 +284,11 @@ class MainActivity : AppCompatActivity() {
                 running = true,
                 ipv4 = LanAddressResolver.findLocalIpv4(this),
                 port = server.boundPort,
+                code = server.sessionCode,
             )
         }.onFailure { err ->
+            server.stop()
+            wifiDropServer = null
             bottomPresentation?.laptopZoneView?.setLastTransfer("Erreur serveur : ${err.message}")
         }
     }

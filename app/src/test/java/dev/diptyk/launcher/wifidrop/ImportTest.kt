@@ -20,15 +20,28 @@ class ImportTest {
     }
     @AfterEach fun cleanup() = server.stop()
 
-    private fun send(query: String = "", data: String = "new", truncate: Boolean = false): String {
+    private fun send(query: String = "", data: String = "new", truncate: Boolean = false, code: String = server.sessionCode): String {
         val body = "--abc\r\nContent-Disposition: form-data; name=\"file\"; filename=\"demo.nds\"\r\n\r\n$data\r\n--abc--\r\n"
-        val headers = "POST /upload$query HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=abc\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n"
+        val headers = "POST /upload$query HTTP/1.1\r\nX-Diptyk-Code: $code\r\nContent-Type: multipart/form-data; boundary=abc\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n"
         return Socket("127.0.0.1", server.boundPort).use { s ->
             s.soTimeout = 4000
             s.getOutputStream().write((headers + if (truncate) body.dropLast(10) else body).toByteArray())
             s.shutdownOutput()
             s.getInputStream().bufferedReader().readText()
         }
+    }
+
+    @Test fun sessionCodeIsPrivateAndRevoked() {
+        val firstCode = server.sessionCode
+        assertTrue(firstCode.matches(Regex("[0-9]{8}")))
+        val page = java.net.URL("http://127.0.0.1:${server.boundPort}/").readText()
+        assertFalse(page.contains(firstCode))
+        assertTrue(send(code = "").startsWith("HTTP/1.1 403"))
+        server.stop()
+        server.start()
+        assertTrue(send(code = firstCode).startsWith("HTTP/1.1 403"))
+        assertFalse(game.exists())
+        assertTrue(send().startsWith("HTTP/1.1 200"))
     }
 
     @Test fun interruptedReplacement() {

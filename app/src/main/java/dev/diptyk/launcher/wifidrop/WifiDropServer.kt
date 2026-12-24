@@ -18,7 +18,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.security.SecureRandom
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed class TransferEvent {
@@ -57,6 +60,11 @@ class WifiDropServer(
     private val storageRoot: File = File("/sdcard"),
     private val onFileReceived: (File, SystemId?) -> Unit = { _, _ -> },
 ) {
+    @Volatile var sessionCode = ""
+        private set
+    private val clients = mutableSetOf<Socket>()
+    private var failures = 0
+    private var retryAt = 0L
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
@@ -76,16 +84,37 @@ class WifiDropServer(
         if (running.get()) return
         val socket = ServerSocket(port)
         serverSocket = socket
-        workerPool = Executors.newCachedThreadPool { runnable ->
+        sessionCode = SecureRandom().nextInt(100_000_000).toString().padStart(8, '0')
+        failures = 0
+        retryAt = 0
+        val pool = ThreadPoolExecutor(0, 4, 30, TimeUnit.SECONDS, SynchronousQueue()) { runnable ->
             Thread(runnable, "diptyk-wifidrop-worker").apply { isDaemon = true }
         }
+        workerPool = pool
         running.set(true)
         _events.tryEmit(TransferEvent.ServerStarted(socket.localPort))
 
         acceptThread = Thread({
             while (running.get() && !socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
-                workerPool?.execute { runCatching { handleClient(client) } }
+                synchronized(this) {
+                    if (socket != serverSocket) client.close()
+                    else {
+                        clients.add(client)
+                        try {
+                            pool.execute {
+                                try {
+                                    runCatching { handleClient(client) }
+                                } finally {
+                                    synchronized(this) { clients.remove(client) }
+                                }
+                            }
+                        } catch (_: java.util.concurrent.RejectedExecutionException) {
+                            clients.remove(client)
+                            client.close()
+                        }
+                    }
+                }
             }
         }, "diptyk-wifidrop-accept").apply {
             isDaemon = true
@@ -98,11 +127,29 @@ class WifiDropServer(
         if (!running.getAndSet(false)) return
         runCatching { serverSocket?.close() }
         serverSocket = null
+        sessionCode = ""
         workerPool?.shutdownNow()
+        clients.forEach { runCatching { it.close() } }
+        clients.clear()
         workerPool = null
         acceptThread?.interrupt()
         acceptThread = null
         _events.tryEmit(TransferEvent.ServerStopped)
+    }
+
+    @Synchronized
+    private fun paired(code: String?): Boolean {
+        val now = System.nanoTime()
+        if (!running.get() || sessionCode.isEmpty() || (retryAt != 0L && now < retryAt)) return false
+        if (code == sessionCode) {
+            failures = 0
+            return true
+        }
+        if (++failures >= 5) {
+            failures = 0
+            retryAt = now + TimeUnit.SECONDS.toNanos(30)
+        }
+        return false
     }
 
     private fun handleClient(socket: Socket) {
@@ -126,6 +173,7 @@ class WifiDropServer(
             while (true) {
                 val line = readAsciiLine(input) ?: break
                 if (line.isEmpty()) break
+                if (headers.size >= 64) return
                 val colon = line.indexOf(':')
                 if (colon > 0) {
                     val key = line.substring(0, colon).trim().lowercase()
@@ -139,6 +187,10 @@ class WifiDropServer(
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_HTML)
                 }
                 method == "POST" && path == "/upload" -> {
+                    if (!paired(headers["x-diptyk-code"])) {
+                        writeResponse(output, 403, "Forbidden", "application/json", """{"error":"pairing_required"}""")
+                        return
+                    }
                     try {
                         handleMultipartUpload(input, output, headers, query["target"], query["collision"])
                     } catch (_: IOException) {
@@ -406,7 +458,9 @@ class WifiDropServer(
             <body>
               <div class="card">
                 <h1>dip/tyk · WI-FI DROP</h1>
-                <p>Glisse tes ROMs, BIOS ou archives .zip : tri et décompression 100 % automatiques par extension.</p>
+                <p>Réseau de confiance uniquement · transfert HTTP local non chiffré.</p>
+                <label>Code affiché sur la Thor <input id="code" type="password" maxlength="8" inputmode="numeric" autocomplete="off"></label>
+                <p>Glisse tes ROMs, BIOS ou archives .zip pour les trier automatiquement.</p>
                 <label class="dropzone" id="dropzone" for="file">
                   <strong>Glisse tes fichiers ici ou clique pour choisir un lot</strong>
                   <span>Multi-fichiers supporté · les .zip 3DS/DS/GC/PS2 sont décompressés automatiquement</span>
@@ -422,6 +476,9 @@ class WifiDropServer(
                 const sendBtn = document.getElementById('send');
                 const queueEl = document.getElementById('queue');
                 const summaryEl = document.getElementById('summary');
+                const code = document.getElementById('code');
+                code.value = location.hash.slice(1);
+                if (location.hash) history.replaceState(null, '', location.pathname);
                 let files = [];
                 function renderQueue() {
                   queueEl.innerHTML = '';
@@ -463,6 +520,10 @@ class WifiDropServer(
                         st.textContent = skipped ? 'OK · ' + skipped + ' doublon(s) ignoré(s)' : 'OK ✓';
                         st.className = 'st ok';
                         resolve(true);
+                      } else if (xhr.status === 403) {
+                        st.textContent = 'Vérifie le code · réessaie dans 30 s';
+                        st.className = 'st err';
+                        resolve(false);
                       } else if (xhr.status === 409) {
                         const error = JSON.parse(xhr.responseText).error;
                         st.textContent = error === 'ambiguous' ? 'Choisir console' : 'Doublon ignoré';
@@ -497,11 +558,13 @@ class WifiDropServer(
                     };
                     xhr.onerror = () => { st.textContent = 'Erreur réseau'; st.className = 'st err'; resolve(false); };
                     xhr.open('POST', url);
+                    xhr.setRequestHeader('X-Diptyk-Code', code.value);
                     xhr.send(fd);
                   });
                 }
                 sendBtn.onclick = async () => {
                   if (!files.length) return;
+                  if (!/^[0-9]{8}$/.test(code.value)) { code.focus(); return; }
                   sendBtn.disabled = true;
                   let ok = 0;
                   for (let i = 0; i < files.length; i++) {

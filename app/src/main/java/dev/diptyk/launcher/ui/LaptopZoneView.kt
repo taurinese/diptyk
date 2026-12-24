@@ -15,6 +15,7 @@ enum class LaptopAction(val title: String, val subtitle: String, val badge: Stri
     MOONLIGHT("Moonlight", "PC Streaming · Sunshine / Artemis", "STREAM"),
     OBTAINIUM("Obtainium", "Mises à jour des émulateurs", "MAJ"),
     RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser /sdcard/ROMs/ immédiatement", "SYNC"),
+    WIFI_DROP("Wi-Fi Drop", "Démarrer ou arrêter le transfert sur un réseau de confiance", "OFF"),
     HOME_LAUNCHER("Accueil par défaut", "Définir dip/tyk comme launcher Android", "HOME"),
     SWAP_SCREENS("Inverser Haut ↔ Bas", "Préférence d'inversion des deux écrans", "OFF"),
     AUTO_UPDATE("Auto-Update dip/tyk", "Vérifier GitHub Releases et installer", "UPDATE"),
@@ -36,6 +37,10 @@ class LaptopZoneView(
     var focusedIndex: Int = 0
         private set
 
+    private val qr = android.widget.ImageView(context).apply {
+        visibility = GONE
+        contentDescription = "Wi-Fi Drop QR"
+    }
     private var swapScreensEnabled: Boolean = false
     private val rowHolders = mutableListOf<ActionRowHolder>()
 
@@ -60,7 +65,7 @@ class LaptopZoneView(
     }
 
     private val detailView = TextView(context).apply {
-        text = "Ouvre cette adresse depuis ton PC pour déposer des ROMs ou BIOS."
+        text = "Active Wi-Fi Drop dans les outils pour recevoir des fichiers."
         setTextColor(Color.parseColor("#8AFFFFFF"))
         textSize = 13f
     }
@@ -97,6 +102,7 @@ class LaptopZoneView(
             addView(urlView)
             addView(detailView)
             addView(lastTransferView)
+            addView(qr, LinearLayout.LayoutParams(196, 196))
         }
 
         val sectionLabel = TextView(context).apply {
@@ -147,8 +153,21 @@ class LaptopZoneView(
         actions.getOrNull(focusedIndex)?.let(onAction)
     }
 
-    fun setServerState(running: Boolean, ipv4: String?, port: Int) {
+    fun setServerState(running: Boolean, ipv4: String?, port: Int, code: String = "") {
+        rowHolders.first { it.action == LaptopAction.WIFI_DROP }.badgeView.text = if (running) "ON" else "OFF"
+        qr.visibility = GONE
+        qr.setImageBitmap(null)
+        detailView.text = if (running) "Code  $code   ·   HTTP non chiffré" else "Active Wi-Fi Drop dans les outils pour recevoir des fichiers."
         if (running) {
+            scrollView.scrollTo(0, 0)
+            if (ipv4 != null && code.isNotEmpty()) {
+                val size = 196
+                val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+                    "http://$ipv4:$port/#$code", com.google.zxing.BarcodeFormat.QR_CODE, size, size)
+                val pixels = IntArray(size * size) { if (matrix[it % size, it / size]) Color.BLACK else Color.WHITE }
+                qr.setImageBitmap(android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888))
+                qr.visibility = VISIBLE
+            }
             statusLabel.text = "● WI-FI DROP · EN LIGNE"
             statusLabel.setTextColor(Color.parseColor("#7CE8A4"))
             urlView.text = if (ipv4 != null) "http://$ipv4:$port" else "http://<ip-thor>:$port"
