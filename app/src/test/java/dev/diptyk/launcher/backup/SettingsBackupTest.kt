@@ -518,6 +518,20 @@ class SettingsBackupTest {
         assertEquals("FAVORITES", prefs.getString("shelf_filter", null))
     }
 
+    @Test
+    fun perSystemSelectionAndFilterArePortable() {
+        val ctx = context()
+        val prefs = ctx.getSharedPreferences("diptyk_shelf_state", Context.MODE_PRIVATE)
+        val backup = SettingsBackup(ctx)
+        prefs.edit().putString("filter:gc", "RECENTS").putString("selected_game:gc", "gc:Star").commit()
+        val json = backup.exportJson()
+        prefs.edit().clear().commit()
+        assertThrowsBackupException { backup.importJson(json.replace("RECENTS", "NOT_A_FILTER")) }
+        backup.importJson(json)
+        assertEquals("RECENTS", prefs.getString("filter:gc", null))
+        assertEquals("gc:Star", prefs.getString("selected_game:gc", null))
+    }
+
     private fun assertThrowsBackupException(
         message: String = "Expected SettingsBackupException",
         block: () -> Unit,

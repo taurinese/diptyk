@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private val backups = dev.diptyk.launcher.backup.BackupDocuments(this)
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
+    private val shelfStateStore by lazy { dev.diptyk.launcher.state.ShelfStateStore(this) }
     private val storage by lazy { StorageRoots(this) }
     private val libraryIndex by lazy { LibraryIndex.forApp(applicationContext) }
     private var scanJob: Job? = null
@@ -139,9 +140,12 @@ class MainActivity : AppCompatActivity() {
         launcherSettings = LauncherSettings(this)
         val filter = getSharedPreferences(LauncherSettings.DEFAULT_PREFS_NAME, MODE_PRIVATE)
             .getString("shelf_filter", null)
-        lastInteractionSnapshot = InteractionUiSnapshot(
-            shelfFilterMode = ShelfFilterMode.entries.firstOrNull { it.name == filter } ?: ShelfFilterMode.ALL
-        )
+        ShelfFilterMode.entries.firstOrNull { it.name == filter }?.let { mode ->
+            val current = consolePreferences.loadActiveConsoleId()
+            if (!getSharedPreferences(dev.diptyk.launcher.state.ShelfStateStore.DEFAULT_PREFS_NAME, MODE_PRIVATE)
+                    .contains("filter:$current")) shelfStateStore.saveFilterMode(current, mode)
+            getSharedPreferences(LauncherSettings.DEFAULT_PREFS_NAME, MODE_PRIVATE).edit().remove("shelf_filter").apply()
+        }
         metadataStore = LibraryMetadataStore(this)
         coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
@@ -167,7 +171,7 @@ class MainActivity : AppCompatActivity() {
                 if (ui.activeZone != StudioZone.PC || !ui.secondaryDisplayConnected) stopWifiDropServer()
                 if (ui.activeConsoleId != lastAppliedConsoleId) {
                     lastAppliedConsoleId = ui.activeConsoleId
-                    applyFilteredGames(ui.activeConsoleId)
+                    applyFilteredGames(ui.activeConsoleId, restoreConsoleState = true)
                 }
             }
         }
@@ -265,14 +269,11 @@ class MainActivity : AppCompatActivity() {
     private fun showLibrary() {
         LibraryBrowser(this, cachedGames, metadataStore) { game ->
             val console = game.systemId.folderName
+            shelfStateStore.saveFilterMode(console, ShelfFilterMode.ALL)
+            shelfStateStore.saveSelectedGameId(console, game.id)
             onSelectConsole(console)
             launcherState.selectZone(StudioZone.SHELF)
-            activeShelfView?.let { shelf ->
-                shelf.setFilterMode(ShelfFilterMode.ALL)
-                applyFilteredGames(console)
-                val target = shelf.controller.games.indexOfFirst { it.id == game.id }
-                if (target >= 0) shelf.step(target - shelf.controller.selectedIndex)
-            }
+            applyFilteredGames(console, restoreConsoleState = true)
         }.apply {
             setOnDismissListener { activeShelfView?.refreshMetadata() }
             show()
@@ -386,8 +387,7 @@ class MainActivity : AppCompatActivity() {
                 if (cachedGames.isEmpty()) {
                     val warm = libraryIndex.cached(roots)
                     if (warm.isNotEmpty()) {
-                        cachedGames = warm
-                        syncBottomLibrary()
+                        applyLibraryGames(warm)
                     }
                 }
                 libraryIndex.refresh(roots)
@@ -409,8 +409,7 @@ class MainActivity : AppCompatActivity() {
             }
             updateTransferStatus(diagnostics)
             if (report.games != cachedGames || coverJob?.isActive != true) {
-                cachedGames = report.games
-                syncBottomLibrary()
+                applyLibraryGames(report.games)
                 coverJob?.cancel()
                 coverJob = uiScope?.launch {
                     coverFetcher.fetchMissingCovers(report.games) { game, _ ->
@@ -476,23 +475,42 @@ class MainActivity : AppCompatActivity() {
         activeLaptopZoneView?.setLastTransfer(message)
     }
 
-    private fun syncBottomLibrary() {
-        val host = activeInteractionHost ?: return
-        syncInteractionLibrary(host)
+    internal fun applyLibraryGames(games: List<GameEntry>) {
+        cachedGames = games
+        syncBottomLibrary()
     }
 
-    private fun syncInteractionLibrary(host: InteractionSurfaceHost) {
+    private fun syncBottomLibrary() {
+        val host = activeInteractionHost ?: return
+        syncInteractionLibrary(host, restoreConsoleState = false)
+    }
+
+    private fun syncInteractionLibrary(
+        host: InteractionSurfaceHost,
+        restoreConsoleState: Boolean,
+    ) {
         val counts = cachedGames.groupingBy { it.systemId }.eachCount()
         host.consoleSwitcherView.setGameCounts(counts)
         val consoleId = launcherState.uiState.value.activeConsoleId
         lastAppliedConsoleId = consoleId
         val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
-        host.shelfView.setGames(filtered)
+        if (restoreConsoleState) {
+            val saved = shelfStateStore.load(consoleId)
+            host.shelfView.restoreState(saved.filterMode, saved.selectedGameId, filtered)
+        } else {
+            host.shelfView.setGames(filtered)
+        }
     }
 
-    private fun applyFilteredGames(consoleId: String) {
+    private fun applyFilteredGames(consoleId: String, restoreConsoleState: Boolean = false) {
         val filtered = ConsoleGameFilter.filterByConsole(cachedGames, consoleId)
-        activeShelfView?.setGames(filtered)
+        val shelf = activeShelfView ?: return
+        if (restoreConsoleState) {
+            val saved = shelfStateStore.load(consoleId)
+            shelf.restoreState(saved.filterMode, saved.selectedGameId, filtered)
+        } else {
+            shelf.setGames(filtered)
+        }
     }
 
     private fun launchGame(game: GameEntry) {
@@ -683,11 +701,21 @@ class MainActivity : AppCompatActivity() {
     private fun syncInteractionHost(host: InteractionSurfaceHost) {
         val ui = launcherState.uiState.value
         host.shelfView.onBrowse = ::showLibrary
+        host.shelfView.onFilterModeChanged = { mode ->
+            shelfStateStore.saveFilterMode(launcherState.uiState.value.activeConsoleId, mode)
+        }
+        host.shelfView.onSelectionChanged = { game ->
+            if (game != null) {
+                shelfStateStore.saveSelectedGameId(launcherState.uiState.value.activeConsoleId, game.id)
+            }
+        }
         host.showZone(ui.activeZone)
         host.consoleSwitcherView.setActiveConsoleId(ui.activeConsoleId)
-        host.restoreSnapshot(lastInteractionSnapshot)
-        syncInteractionLibrary(host)
-        host.restoreShelfSelection(lastInteractionSnapshot.shelfSelectedIndex)
+        val laptopDelta = lastInteractionSnapshot.laptopFocusedIndex - host.laptopZoneView.focusedIndex
+        if (laptopDelta != 0) {
+            host.laptopZoneView.moveFocus(laptopDelta)
+        }
+        syncInteractionLibrary(host, restoreConsoleState = true)
         host.laptopZoneView.setSwapScreensState(launcherSettings.swapScreens)
         syncWifiDropUi(host.laptopZoneView)
         lastTransferMessage?.let { host.laptopZoneView.setLastTransfer(it) }
