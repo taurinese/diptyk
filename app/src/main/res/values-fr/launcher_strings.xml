@@ -134,4 +134,10 @@
     <string name="game_badge">  [Jeu]</string>
     <string name="settings_error">Impossible d’ouvrir les paramètres</string>
     <string name="app_not_installed">Application non installée : %1$s</string>
+    <string name="shelf_details">Fiche</string>
+    <string name="details_close">Fermer</string>
+    <string name="details_studio">Studio · %1$s</string>
+    <string name="details_publisher">Éditeur · %1$s</string>
+    <string name="details_players">Joueurs · %1$s</string>
+    <string name="details_empty">Aucune information. Ouvre la bibliothèque avec START, puis appuie sur X sur un résultat pour modifier sa fiche.</string>
 </resources>

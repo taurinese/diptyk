@@ -70,7 +70,7 @@ class MainActivity : AppCompatActivity() {
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
     private val shelfInput = ShelfInput {
-        if (launcherState.uiState.value.activeZone == StudioZone.SHELF) activeShelfView else null
+        if (launcherState.uiState.value.activeZone == StudioZone.SHELF) activeShelfView?.takeUnless { it.showingDetails } else null
     }
     private val feedback by lazy { dev.diptyk.launcher.ui.ShelfFeedback(this) }
     private val shelfStateStore by lazy { dev.diptyk.launcher.state.ShelfStateStore(this) }
@@ -246,6 +246,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (launcherState.uiState.value.activeZone == StudioZone.SHELF &&
+            activeShelfView?.handleDetailsKey(keyCode, event?.repeatCount ?: 0) == true) return true
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (launcherState.uiState.value.activeZone != StudioZone.SHELF) {
                 launcherState.selectZone(StudioZone.SHELF)
@@ -292,7 +294,12 @@ class MainActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_BUTTON_L2 -> { shelf.cycleFilter(-1); return true }
                 KeyEvent.KEYCODE_BUTTON_R2 -> { shelf.cycleFilter(1); return true }
                 KeyEvent.KEYCODE_BUTTON_START -> { showLibrary(); return true }
-                KeyEvent.KEYCODE_BUTTON_X -> { shelf.toggleSelectedFavorite(); return true }
+                KeyEvent.KEYCODE_BUTTON_X -> {
+                    if ((event?.repeatCount ?: 0) == 0) {
+                        if (shelf.controller.isInspecting) shelf.showDetails() else shelf.toggleSelectedFavorite()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
                     shelf.exitInspect(); return true
