@@ -1,8 +1,28 @@
+import org.gradle.api.GradleException
+import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.kapt")
 }
+
+fun releaseSigningValue(envName: String, gradleProp: String): String? =
+    (System.getenv(envName) ?: project.findProperty(gradleProp)?.toString())
+        ?.takeIf { it.isNotBlank() }
+
+val releaseStoreFilePath = releaseSigningValue("DIPTYK_RELEASE_STORE_FILE", "diptyk.release.storeFile")
+val releaseStorePassword = releaseSigningValue("DIPTYK_RELEASE_STORE_PASSWORD", "diptyk.release.storePassword")
+val releaseKeyAlias = releaseSigningValue("DIPTYK_RELEASE_KEY_ALIAS", "diptyk.release.keyAlias")
+val releaseKeyPassword = releaseSigningValue("DIPTYK_RELEASE_KEY_PASSWORD", "diptyk.release.keyPassword")
+
+val missingReleaseSigningVars = buildList {
+    if (releaseStoreFilePath == null) add("DIPTYK_RELEASE_STORE_FILE")
+    if (releaseStorePassword == null) add("DIPTYK_RELEASE_STORE_PASSWORD")
+    if (releaseKeyAlias == null) add("DIPTYK_RELEASE_KEY_ALIAS")
+    if (releaseKeyPassword == null) add("DIPTYK_RELEASE_KEY_PASSWORD")
+}
+val releaseStoreFile: File? = releaseStoreFilePath?.let { File(it) }
 
 android {
     namespace = "dev.diptyk.launcher"
@@ -16,9 +36,25 @@ android {
         versionName = "0.3.1"
     }
 
+    signingConfigs {
+        create("release") {
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+            if (missingReleaseSigningVars.isEmpty() && releaseStoreFile != null && releaseStoreFile.isFile) {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -66,4 +102,44 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test:core:1.6.1")
+}
+
+val verifyReleaseSigningConfig by tasks.registering {
+    group = "verification"
+    description = "Fails closed if external production release signing configuration is missing or unsafe."
+    doLast {
+        if (missingReleaseSigningVars.isNotEmpty()) {
+            throw GradleException(
+                "Production release signing is not configured. Missing required variables: " +
+                    missingReleaseSigningVars.joinToString(", ") +
+                    ". Refusing to build an unsigned or debug-signed release artifact.",
+            )
+        }
+        val ks = releaseStoreFile
+            ?: throw GradleException("DIPTYK_RELEASE_STORE_FILE is not set.")
+        if (!ks.isFile || !ks.canRead() || ks.length() == 0L) {
+            throw GradleException(
+                "DIPTYK_RELEASE_STORE_FILE does not point to a readable non-empty keystore file.",
+            )
+        }
+        val repoPrefix = rootProject.projectDir.canonicalFile.path + File.separator
+        if (ks.canonicalFile.path.startsWith(repoPrefix)) {
+            throw GradleException(
+                "Refusing to sign with a keystore inside the repository working tree. Move the keystore outside the repo.",
+            )
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf(
+        "preReleaseBuild",
+        "validateSigningRelease",
+        "packageRelease",
+        "assembleRelease",
+        "bundleRelease",
+        "signReleaseBundle",
+    )
+}.configureEach {
+    dependsOn(verifyReleaseSigningConfig)
 }
