@@ -11,20 +11,27 @@ fun interface CoverDownloader {
 
 class CoverCache(
     private val cacheRoot: File,
+    private val details: (String) -> GameMetadata? = { null },
     private val downloader: CoverDownloader = HttpCoverDownloader,
 ) {
+
+    constructor(root: File, downloader: CoverDownloader) : this(root, { null }, downloader)
 
     /**
      * Checks local sidecar images and the on-disk cover cache without any network I/O.
      */
-    fun resolveLocalOnly(game: GameEntry): File? {
+    fun resolveLocalOnly(game: GameEntry, metadata: GameMetadata? = details(game.id)): File? {
+        metadata?.coverOverridePath?.let { path ->
+            val custom = File(path)
+            if (custom.isAbsolute && custom.isFile && custom.canRead() && custom.length() > 0) return custom
+        }
         findLocalSidecar(game)?.let { return it }
         val cached = cachedFileFor(game)
         return if (cached.exists() && cached.length() > 0L) cached else null
     }
 
-    fun resolveCover(game: GameEntry): File? =
-        resolveWithCandidates(game, listOf(game.rawFileName))
+    fun resolveCover(game: GameEntry, metadata: GameMetadata? = details(game.id)): File? =
+        resolveLocalOnly(game, metadata) ?: resolveWithCandidates(game, listOf(game.rawFileName))
 
     fun resolveWithCandidates(game: GameEntry, candidates: List<String>): File? {
         resolveLocalOnly(game)?.let { return it }

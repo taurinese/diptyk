@@ -251,7 +251,7 @@ class BottomShelfView(
         refreshFilterTabs()
         applyFilterAndRebuild(preferredGameId = preferredId, resetToFirstIfMissing = true)
         onFilterModeChanged(mode)
-        controller.selectedGame?.let(onSelectionChanged)
+        onSelectionChanged(controller.selectedGame)
     }
 
     fun selectGameById(gameId: String, notify: Boolean = true): Boolean {
@@ -280,7 +280,7 @@ class BottomShelfView(
         store.toggleFavorite(game.id)
         if (filterMode == ShelfFilterMode.FAVORITES) {
             applyFilterAndRebuild(preferredGameId = null, resetToFirstIfMissing = false)
-            controller.selectedGame?.let(onSelectionChanged)
+            onSelectionChanged(controller.selectedGame)
         } else {
             refreshFooter()
         }

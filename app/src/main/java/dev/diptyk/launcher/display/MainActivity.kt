@@ -153,7 +153,7 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences(LauncherSettings.DEFAULT_PREFS_NAME, MODE_PRIVATE).edit().remove("shelf_filter").apply()
         }
         metadataStore = LibraryMetadataStore(this)
-        coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers")))
+        coverFetcher = CoverFetcher(CoverCache(File(cacheDir, "covers"), details = gameDetails::load))
         launcherState.selectConsole(consolePreferences.loadActiveConsoleId())
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -179,6 +179,7 @@ class MainActivity : AppCompatActivity() {
                     lastAppliedConsoleId = ui.activeConsoleId
                     applyFilteredGames(ui.activeConsoleId, restoreConsoleState = true)
                 }
+                syncStudioScreenshot()
             }
         }
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -521,6 +522,7 @@ class MainActivity : AppCompatActivity() {
         sourceGames = games
         cachedGames = gameDetails.applyTitles(games)
         syncBottomLibrary()
+        syncStudioScreenshot()
     }
 
     private fun syncBottomLibrary() {
@@ -649,6 +651,7 @@ class MainActivity : AppCompatActivity() {
             }
         } finally {
             isReconcilingDisplays = false
+            syncStudioScreenshot()
         }
     }
 
@@ -742,6 +745,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncStudioScreenshot() {
+        val ui = launcherState.uiState.value
+        val selected = activeShelfView?.controller?.selectedGame
+        val details = if (ui.activeZone != StudioZone.PC && selected?.systemId?.folderName == ui.activeConsoleId) {
+            gameDetails.load(selected.id)
+        } else null
+        activeTopStudioView?.showGameScreenshot(details)
+    }
+
     private fun syncInteractionHost(host: InteractionSurfaceHost) {
         val ui = launcherState.uiState.value
         host.shelfView.onBrowse = ::showLibrary
@@ -752,6 +764,7 @@ class MainActivity : AppCompatActivity() {
             if (game != null) {
                 shelfStateStore.saveSelectedGameId(launcherState.uiState.value.activeConsoleId, game.id)
             }
+            syncStudioScreenshot()
         }
         host.showZone(ui.activeZone)
         host.consoleSwitcherView.setActiveConsoleId(ui.activeConsoleId)
