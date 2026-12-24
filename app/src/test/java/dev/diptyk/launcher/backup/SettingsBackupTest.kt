@@ -1,6 +1,9 @@
 package dev.diptyk.launcher.backup
 
 import android.content.Context
+import dev.diptyk.launcher.library.GameMetadata
+import dev.diptyk.launcher.library.GameMetadataStore
+import dev.diptyk.launcher.state.LauncherLanguage
 import androidx.test.core.app.ApplicationProvider
 import dev.diptyk.launcher.library.StorageRoots
 import dev.diptyk.launcher.state.ConsolePreferences
@@ -530,6 +533,29 @@ class SettingsBackupTest {
         backup.importJson(json)
         assertEquals("RECENTS", prefs.getString("filter:gc", null))
         assertEquals("gc:Star", prefs.getString("selected_game:gc", null))
+    }
+
+    @Test
+    fun metadataAndLanguageRestoreWithoutCopyingLocalImagePaths() {
+        val ctx = context()
+        val store = GameMetadataStore(ctx)
+        val id = "gc:Title:1"
+        val backup = SettingsBackup(ctx)
+        val original = GameMetadata("One", "Description", 2004, "RPG", "Dev", "Pub", "2", "PAL",
+            localScreenshotPath = "/personal/a.png", coverOverridePath = "/personal/b.jpg")
+        LauncherLanguage.FRENCH.save(ctx)
+        store.save(id, original)
+        val json = backup.exportJson()
+        assertFalse(json.contains("/personal"))
+        LauncherLanguage.ENGLISH.save(ctx)
+        store.save(id, GameMetadata("Changed", localScreenshotPath = "/device/local.png"))
+        assertThrowsBackupException { backup.importJson(json.replace("2004", "-5")) }
+        assertThrowsBackupException { backup.importJson(json.replace(JSONObject.quote("fr"), JSONObject.quote("xx"))) }
+        assertEquals("Changed", store.load(id)?.title)
+        assertEquals(LauncherLanguage.ENGLISH, LauncherLanguage.current(ctx))
+        backup.importJson(json)
+        assertEquals(LauncherLanguage.FRENCH, LauncherLanguage.current(ctx))
+        assertEquals(original.copy(localScreenshotPath = "/device/local.png", coverOverridePath = null), store.load(id))
     }
 
     private fun assertThrowsBackupException(

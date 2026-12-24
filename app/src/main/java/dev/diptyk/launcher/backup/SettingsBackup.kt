@@ -5,6 +5,7 @@ import dev.diptyk.launcher.launch.LaunchOverrideStore
 import dev.diptyk.launcher.launch.LaunchTarget
 import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.library.GameMetadataStore
 import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.ShelfStateStore
@@ -41,6 +42,9 @@ data class ImportSummary(
  * - `diptyk_launcher_prefs`: `active_console_id`
  * - `diptyk_launcher_settings`: `swap_screens`, `shelf_filter`
  * - `diptyk_emulator_overrides`: per-system and per-game targets
+ * - `diptyk_game_metadata`: portable descriptions only, no local artwork paths
+ * - `launcher_language`: system, English or French
+ * - `diptyk_shelf_state`: filter and selected ID per console
  * - `diptyk_library_metadata`: `favorites`, `last_played:<gameId>`, `playtime_ms:<gameId>`
  * - `diptyk_game_progress`: `status:<gameId>`, `collection:<name>`
  *
@@ -68,7 +72,7 @@ class SettingsBackup internal constructor(
                 val serialized = serializeLocalValue(kind, rawValue) ?: continue
                 storeJson.put(key, serialized)
             }
-            if (storeName !in setOf(LaunchOverrideStore.DEFAULT_PREFS_NAME, ShelfStateStore.DEFAULT_PREFS_NAME) || storeJson.length() != 0) {
+            if (storeName !in OPTIONAL_STORES || storeJson.length() != 0) {
                 preferencesJson.put(storeName, storeJson)
             }
         }
@@ -100,6 +104,7 @@ class SettingsBackup internal constructor(
 
             for ((key, value) in entries) {
                 when (value) {
+                    is PrefValue.Year -> editor.putInt(key, value.value)
                     is PrefValue.Bool -> editor.putBoolean(key, value.value)
                     is PrefValue.Str -> editor.putString(key, value.value)
                     is PrefValue.NumLong -> editor.putLong(key, value.value)
@@ -240,6 +245,10 @@ class SettingsBackup internal constructor(
             PrefValue.Bool(raw)
         }
 
+        ValueKind.YEAR -> PrefValue.Year(serializeLocalValue(kind, raw) as? Int
+            ?: throw SettingsBackupException("Invalid year for $storeName.$key"))
+
+        ValueKind.LANGUAGE, ValueKind.TEXT, ValueKind.DESCRIPTION,
         ValueKind.GAME_ID, ValueKind.OVERRIDE, ValueKind.FILTER -> {
             val value = serializeLocalValue(kind, raw) as? String
                 ?: throw SettingsBackupException("Invalid preference for $storeName.$key")
@@ -292,6 +301,12 @@ class SettingsBackup internal constructor(
     }
 
     private fun serializeLocalValue(kind: ValueKind, raw: Any?): Any? = when (kind) {
+        ValueKind.YEAR -> (raw as? Int)?.takeIf { it in 1..9999 }
+        ValueKind.LANGUAGE -> (raw as? String)?.takeIf { it == "" || it == "fr" || it == "en" }
+        ValueKind.TEXT, ValueKind.DESCRIPTION -> (raw as? String)?.takeIf { value ->
+            val limit = if (kind == ValueKind.DESCRIPTION) 8192 else 256
+            value.length <= limit && value.none { it.isISOControl() && it !in "\t\r\n" }
+        }
         ValueKind.BOOL -> raw as? Boolean
         ValueKind.GAME_ID -> (raw as? String)?.takeIf(::isValidGameId)
         ValueKind.FILTER -> (raw as? String)?.takeIf { value -> ShelfFilterMode.entries.any { it.name == value } }
@@ -319,6 +334,7 @@ class SettingsBackup internal constructor(
     }
 
     private enum class ValueKind {
+        LANGUAGE, TEXT, DESCRIPTION, YEAR,
         BOOL,
         OVERRIDE,
         FILTER,
@@ -330,6 +346,7 @@ class SettingsBackup internal constructor(
     }
 
     private sealed interface PrefValue {
+        data class Year(val value: Int) : PrefValue
         data class Bool(val value: Boolean) : PrefValue
         data class Str(val value: String) : PrefValue
         data class NumLong(val value: Long) : PrefValue
@@ -403,6 +420,11 @@ class SettingsBackup internal constructor(
                 value.length <= MAX_COLLECTION_NAME_LENGTH &&
                 !hasControlChar(value)
 
+        private val OPTIONAL_STORES = setOf(
+            LaunchOverrideStore.DEFAULT_PREFS_NAME, ShelfStateStore.DEFAULT_PREFS_NAME,
+            GameMetadataStore.DEFAULT_PREFS_NAME, "launcher_language",
+        )
+
         private val ALLOWLIST: Map<String, StoreSpec> = linkedMapOf(
             ConsolePreferences.DEFAULT_PREFS_NAME to StoreSpec { key ->
                 if (key == ConsolePreferences.KEY_ACTIVE_CONSOLE_ID) ValueKind.CONSOLE_ID else null
@@ -411,6 +433,16 @@ class SettingsBackup internal constructor(
                 when (key) {
                     KEY_SWAP_SCREENS -> ValueKind.BOOL
                     "shelf_filter" -> ValueKind.FILTER
+                    else -> null
+                }
+            },
+            "launcher_language" to StoreSpec { key -> if (key == "locale") ValueKind.LANGUAGE else null },
+            GameMetadataStore.DEFAULT_PREFS_NAME to StoreSpec { key ->
+                if (!isValidGameId(key.substringBeforeLast(':', ""))) null
+                else when (key.substringAfterLast(':')) {
+                    "title", "genre", "developer", "publisher", "players", "region" -> ValueKind.TEXT
+                    "description" -> ValueKind.DESCRIPTION
+                    "year" -> ValueKind.YEAR
                     else -> null
                 }
             },
