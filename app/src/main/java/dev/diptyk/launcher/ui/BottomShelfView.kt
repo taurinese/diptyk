@@ -12,9 +12,11 @@ import android.view.SurfaceView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.diptyk.launcher.R
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.GameEntry
 import dev.diptyk.launcher.library.SystemRegistry
+import dev.diptyk.launcher.state.LauncherLanguage
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import kotlin.math.hypot
 
@@ -32,6 +34,7 @@ class BottomShelfView(
     private val onRescanLibrary: () -> Unit = {},
 ) : FrameLayout(context) {
 
+    private val strings = LauncherLanguage.wrap(context).resources
     val controller = ShelfController()
 
     var filterMode: ShelfFilterMode = ShelfFilterMode.ALL
@@ -73,7 +76,7 @@ class BottomShelfView(
         textSize = 16f
         gravity = Gravity.CENTER
         setTextColor(Color.parseColor("#E6FAFAFA"))
-        contentDescription = "Actualiser la bibliothèque"
+        contentDescription = strings.getString(R.string.shelf_refresh)
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#1AFFFFFF"))
@@ -109,7 +112,7 @@ class BottomShelfView(
         }
         ShelfFilterMode.entries.forEach { mode ->
             val tab = TextView(context).apply {
-                text = mode.label
+                text = strings.getString(mode.label)
                 textSize = 10f
                 letterSpacing = 0.18f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -139,7 +142,7 @@ class BottomShelfView(
             gravity = Gravity.CENTER
             textSize = 11f
             setTextColor(Color.WHITE)
-            contentDescription = "Bibliothèque"
+            contentDescription = strings.getString(R.string.shelf_library)
             setOnClickListener { onBrowse() }
         }, LayoutParams(130, 64, Gravity.TOP or Gravity.START).apply { marginStart = 12 })
         titleView.setOnClickListener { launchSelected() }
@@ -314,16 +317,16 @@ class BottomShelfView(
         val game = controller.selectedGame
         if (game == null) {
             titleView.text = when (filterMode) {
-                ShelfFilterMode.FAVORITES -> "Aucun favori sur ce système"
-                ShelfFilterMode.RECENTS -> "Aucun jeu récent sur ce système"
-                ShelfFilterMode.ALL -> "Aucun jeu détecté"
+                ShelfFilterMode.FAVORITES -> strings.getString(R.string.shelf_empty_favorites)
+                ShelfFilterMode.RECENTS -> strings.getString(R.string.shelf_empty_recent)
+                ShelfFilterMode.ALL -> strings.getString(R.string.shelf_empty)
             }
             subtitleView.text = when (filterMode) {
-                ShelfFilterMode.FAVORITES -> "Ajoute un favori depuis l'onglet TOUS"
-                ShelfFilterMode.RECENTS -> "Lance un jeu pour le voir apparaître ici"
-                ShelfFilterMode.ALL -> "Dépose tes ROMs dans /sdcard/ROMs/ via Drop Wi-Fi"
+                ShelfFilterMode.FAVORITES -> strings.getString(R.string.shelf_hint_favorites)
+                ShelfFilterMode.RECENTS -> strings.getString(R.string.shelf_hint_recent)
+                ShelfFilterMode.ALL -> strings.getString(R.string.shelf_hint)
             }
-            renderPromptItems(listOf(ButtonGlyph("L2/R2", 0xFFFAFAFA.toInt()) to "Filtre"))
+            renderPromptItems(listOf(ButtonGlyph("L2/R2", 0xFFFAFAFA.toInt()) to strings.getString(R.string.shelf_filter)))
             return
         }
         val spec = SystemRegistry.specFor(game.systemId)
@@ -339,14 +342,14 @@ class BottomShelfView(
         val glyphs = ButtonGlyphs.forSystem(game.systemId)
         val prompts = if (controller.isInspecting) {
             listOf(
-                glyphs.back to "Ranger",
-                glyphs.play to "Jouer",
+                glyphs.back to strings.getString(R.string.shelf_put_back),
+                glyphs.play to strings.getString(R.string.shelf_play),
             )
         } else {
             listOf(
-                glyphs.favorite to "Favori",
-                glyphs.inspect to "Inspecter",
-                glyphs.play to "Jouer",
+                glyphs.favorite to strings.getString(R.string.shelf_favorite),
+                glyphs.inspect to strings.getString(R.string.shelf_inspect),
+                glyphs.play to strings.getString(R.string.shelf_play),
             )
         }
         renderPromptItems(prompts)

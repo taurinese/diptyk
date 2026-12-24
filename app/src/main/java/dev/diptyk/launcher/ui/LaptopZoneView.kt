@@ -10,19 +10,23 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.StringRes
+import dev.diptyk.launcher.R
+import dev.diptyk.launcher.state.LauncherLanguage
 
-enum class LaptopAction(val title: String, val subtitle: String, val badge: String) {
-    MOONLIGHT("Moonlight", "PC Streaming · Sunshine / Artemis", "STREAM"),
-    OBTAINIUM("Obtainium", "Mises à jour des émulateurs", "MAJ"),
-    RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser les dossiers de jeux", "SYNC"),
-    ANDROID_APPS("Applications Android", "Jeux installés et paramètres système", "APPS"),
-    EMULATORS("Émulateurs", "Choisir par console ou par jeu", "CORE"),
-    BACKUP("Sauvegarde", "Exporter ou restaurer les réglages et la bibliothèque", "JSON"),
-    STORAGE("Dossiers de jeux", "Stockage interne, microSD et autorisations", "ROM"),
-    WIFI_DROP("Wi-Fi Drop", "Démarrer ou arrêter le transfert sur un réseau de confiance", "OFF"),
-    HOME_LAUNCHER("Accueil par défaut", "Définir dip/tyk comme launcher Android", "HOME"),
-    SWAP_SCREENS("Inverser Haut ↔ Bas", "Préférence d'inversion des deux écrans", "OFF"),
-    AUTO_UPDATE("Auto-Update dip/tyk", "Vérifier GitHub Releases et installer", "UPDATE"),
+enum class LaptopAction(@StringRes val title: Int, @StringRes val subtitle: Int, @StringRes val badge: Int) {
+    MOONLIGHT(R.string.moonlight_title, R.string.moonlight_description, R.string.moonlight_badge),
+    OBTAINIUM(R.string.obtainium_title, R.string.obtainium_description, R.string.obtainium_badge),
+    RESCAN_LIBRARY(R.string.rescan_title, R.string.rescan_description, R.string.rescan_badge),
+    ANDROID_APPS(R.string.apps_title, R.string.apps_description, R.string.apps_badge),
+    EMULATORS(R.string.emulators_title, R.string.emulators_description, R.string.emulators_badge),
+    BACKUP(R.string.backup_title, R.string.backup_description, R.string.backup_badge),
+    LANGUAGE(R.string.language, R.string.language_description, R.string.language_badge),
+    STORAGE(R.string.storage_title, R.string.storage_description, R.string.storage_badge),
+    WIFI_DROP(R.string.wifi_title, R.string.wifi_description, R.string.toggle_off),
+    HOME_LAUNCHER(R.string.launcher_title, R.string.launcher_description, R.string.launcher_badge),
+    SWAP_SCREENS(R.string.swap_title, R.string.swap_description, R.string.toggle_off),
+    AUTO_UPDATE(R.string.update_title, R.string.update_description, R.string.update_badge),
 }
 
 /**
@@ -36,6 +40,7 @@ class LaptopZoneView(
     private val onAction: (LaptopAction) -> Unit = {},
 ) : FrameLayout(context) {
 
+    private val strings = LauncherLanguage.wrap(context).resources
     val actions: List<LaptopAction> = LaptopAction.entries
 
     var focusedIndex: Int = 0
@@ -43,7 +48,7 @@ class LaptopZoneView(
 
     private val qr = android.widget.ImageView(context).apply {
         visibility = GONE
-        contentDescription = "Wi-Fi Drop QR"
+        contentDescription = strings.getString(R.string.wifi_qr)
     }
     private var swapScreensEnabled: Boolean = false
     private val rowHolders = mutableListOf<ActionRowHolder>()
@@ -54,7 +59,7 @@ class LaptopZoneView(
     }
 
     private val statusLabel = TextView(context).apply {
-        text = "○ WI-FI DROP · INACTIF"
+        text = strings.getString(R.string.wifi_inactive)
         setTextColor(Color.parseColor("#66FFFFFF"))
         textSize = 11f
         letterSpacing = 0.20f
@@ -69,13 +74,13 @@ class LaptopZoneView(
     }
 
     private val detailView = TextView(context).apply {
-        text = "Active Wi-Fi Drop dans les outils pour recevoir des fichiers."
+        text = strings.getString(R.string.wifi_hint)
         setTextColor(Color.parseColor("#8AFFFFFF"))
         textSize = 13f
     }
 
     private val lastTransferView = TextView(context).apply {
-        text = "En attente de transfert…"
+        text = strings.getString(R.string.wifi_waiting)
         setTextColor(Color.parseColor("#9CC7FF"))
         textSize = 12f
         setPadding(0, 14, 0, 0)
@@ -110,7 +115,7 @@ class LaptopZoneView(
         }
 
         val sectionLabel = TextView(context).apply {
-            text = "OUTILS PC & PARAMÈTRES"
+            text = strings.getString(R.string.tools_title)
             setTextColor(Color.parseColor("#66FFFFFF"))
             textSize = 11f
             letterSpacing = 0.22f
@@ -134,7 +139,7 @@ class LaptopZoneView(
             intArrayOf(Color.TRANSPARENT, Color.parseColor("#EE06070A")),
         )
         val footer = TextView(context).apply {
-            text = "▲▼ Choisir   ·   A Ouvrir   ·   L1 Étagère"
+            text = strings.getString(R.string.tools_footer)
             setTextColor(Color.parseColor("#66FFFFFF"))
             textSize = 11f
             gravity = Gravity.END
@@ -158,10 +163,10 @@ class LaptopZoneView(
     }
 
     fun setServerState(running: Boolean, ipv4: String?, port: Int, code: String = "") {
-        rowHolders.first { it.action == LaptopAction.WIFI_DROP }.badgeView.text = if (running) "ON" else "OFF"
+        rowHolders.first { it.action == LaptopAction.WIFI_DROP }.badgeView.text = if (running) strings.getString(R.string.toggle_on) else strings.getString(R.string.toggle_off)
         qr.visibility = GONE
         qr.setImageBitmap(null)
-        detailView.text = if (running) "Code  $code   ·   HTTP non chiffré" else "Active Wi-Fi Drop dans les outils pour recevoir des fichiers."
+        detailView.text = if (running) strings.getString(R.string.wifi_pair, code) else strings.getString(R.string.wifi_hint)
         if (running) {
             scrollView.scrollTo(0, 0)
             if (ipv4 != null && code.isNotEmpty()) {
@@ -172,11 +177,11 @@ class LaptopZoneView(
                 qr.setImageBitmap(android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888))
                 qr.visibility = VISIBLE
             }
-            statusLabel.text = "● WI-FI DROP · EN LIGNE"
+            statusLabel.text = strings.getString(R.string.wifi_active)
             statusLabel.setTextColor(Color.parseColor("#7CE8A4"))
             urlView.text = if (ipv4 != null) "http://$ipv4:$port" else "http://<ip-thor>:$port"
         } else {
-            statusLabel.text = "○ WI-FI DROP · INACTIF"
+            statusLabel.text = strings.getString(R.string.wifi_inactive)
             statusLabel.setTextColor(Color.parseColor("#66FFFFFF"))
             urlView.text = "http://—:$port"
         }
@@ -212,13 +217,13 @@ class LaptopZoneView(
         }
 
         val titleView = TextView(context).apply {
-            text = action.title
+            text = strings.getString(action.title)
             textSize = 16f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
 
         val subView = TextView(context).apply {
-            text = action.subtitle
+            text = strings.getString(action.subtitle)
             textSize = 11f
         }
 
@@ -226,7 +231,7 @@ class LaptopZoneView(
         leftCol.addView(subView)
 
         val badgeView = TextView(context).apply {
-            text = action.badge
+            text = strings.getString(action.badge)
             textSize = 10f
             letterSpacing = 0.14f
             setPadding(16, 6, 16, 6)
@@ -256,7 +261,7 @@ class LaptopZoneView(
                 if (focused) Color.parseColor("#99FFFFFF") else Color.parseColor("#55FFFFFF"),
             )
             if (holder.action == LaptopAction.SWAP_SCREENS) {
-                holder.badgeView.text = if (swapScreensEnabled) "ON" else "OFF"
+                holder.badgeView.text = if (swapScreensEnabled) strings.getString(R.string.toggle_on) else strings.getString(R.string.toggle_off)
             }
             holder.badgeView.setTextColor(
                 if (focused) Color.parseColor("#FAFAFA") else Color.parseColor("#8AFFFFFF"),

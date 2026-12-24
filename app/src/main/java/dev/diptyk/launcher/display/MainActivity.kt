@@ -52,6 +52,10 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(dev.diptyk.launcher.state.LauncherLanguage.wrap(newBase))
+    }
+
     private val backups = dev.diptyk.launcher.backup.BackupDocuments(this)
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
@@ -283,6 +287,7 @@ class MainActivity : AppCompatActivity() {
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
+            LaptopAction.LANGUAGE -> dev.diptyk.launcher.state.LauncherLanguage.showPicker(this)
             LaptopAction.BACKUP -> backups.show(activeShelfView?.filterMode ?: lastInteractionSnapshot.shelfFilterMode)
             LaptopAction.EMULATORS -> {
                 val system = dev.diptyk.launcher.library.SystemRegistry.byFolderName(launcherState.uiState.value.activeConsoleId) ?: return
