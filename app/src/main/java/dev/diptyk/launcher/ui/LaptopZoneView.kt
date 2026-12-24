@@ -17,6 +17,7 @@ enum class LaptopAction(val title: String, val subtitle: String, val badge: Stri
     RESCAN_LIBRARY("Rescanner la bibliothèque", "Actualiser les dossiers de jeux", "SYNC"),
     ANDROID_APPS("Applications Android", "Jeux installés et paramètres système", "APPS"),
     EMULATORS("Émulateurs", "Choisir par console ou par jeu", "CORE"),
+    BACKUP("Sauvegarde", "Exporter ou restaurer les réglages et la bibliothèque", "JSON"),
     STORAGE("Dossiers de jeux", "Stockage interne, microSD et autorisations", "ROM"),
     WIFI_DROP("Wi-Fi Drop", "Démarrer ou arrêter le transfert sur un réseau de confiance", "OFF"),
     HOME_LAUNCHER("Accueil par défaut", "Définir dip/tyk comme launcher Android", "HOME"),

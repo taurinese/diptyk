@@ -11,7 +11,7 @@
 | **E11 — Reliable library and transfers** | `v0.4.0` | 4/4 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 1/1 | Done |
-| **E14 — Daily use** | `v0.7.0` | 3/3 | Done |
+| **E14 — Daily use** | `v0.7.0` | 4/4 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -65,6 +65,7 @@
 | [E14-01 — Open installed games and apps from the laptop](./tickets/E14-01-apps.md) | `P0` | `M` | **Done** | — | ##57 |
 | [E14-02 — Add Master System, Neo Geo, PC Engine and Arcade to the shelf](./tickets/E14-02-systems.md) | `P0` | `M` | **Done** | — | ##59 |
 | [E14-03 — Choose an emulator per platform or game](./tickets/E14-03-emulators.md) | `P0` | `M` | **Done** | — | ##60 |
+| [E14-04 — Export and restore settings with the Android document picker](./tickets/E14-04-backup.md) | `P0` | `M` | **Done** | — | ##61 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
