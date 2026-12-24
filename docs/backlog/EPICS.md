@@ -11,7 +11,7 @@
 | **E11 — Reliable library and transfers** | `v0.4.0` | 5/5 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 2/2 | Done |
-| **E14 — Daily use** | `v0.7.0` | 8/8 | Done |
+| **E14 — Daily use** | `v0.7.0` | 9/9 | Done |
 | **E15 — Studio and artwork** | `v0.8.0` | 4/4 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
@@ -73,6 +73,7 @@
 | [E14-06 — Restore the selected game and filter for each console](./tickets/E14-06-shelf-state.md) | `P0` | `M` | **Done** | — | ##65 |
 | [E14-07 — Relaunch the last game and persist estimated play sessions](./tickets/E14-07-session.md) | `P0` | `M` | **Done** | — | ##66 |
 | [E14-08 — Open microSD games with a read-only content URI](./tickets/E14-08-rom-provider.md) | `P0` | `M` | **Done** | — | ##69 |
+| [E14-09 — Show system status in the laptop on demand](./tickets/E14-09-status.md) | `P0` | `M` | **Done** | — | ##78 |
 
 ## E15 — Studio and artwork
 
