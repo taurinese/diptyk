@@ -4,43 +4,159 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing Git tag to publish as a downloadable GitHub Release (e.g. v0.2.0)"
+        description: "Existing SemVer Git tag matching app/build.gradle.kts versionName (e.g. v0.3.1)"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
-  release-apk:
+  verify-and-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout tag
+      - name: Require manual dispatch from main with a version tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+
+      - name: Checkout exact Git tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the reviewed main commit before running tag code
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Validate tag format and version match (fail closed)
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python3 tools/release/release_guard.py check-tag \
+            --tag "$RELEASE_TAG" \
+            --gradle app/build.gradle.kts \
+            --git-dir .
+
+      - name: Validate release signing secrets (fail closed)
+        env:
+          DIPTYK_RELEASE_KEYSTORE_BASE64: ${{ secrets.DIPTYK_RELEASE_KEYSTORE_BASE64 }}
+          DIPTYK_RELEASE_STORE_PASSWORD: ${{ secrets.DIPTYK_RELEASE_STORE_PASSWORD }}
+          DIPTYK_RELEASE_KEY_ALIAS: ${{ secrets.DIPTYK_RELEASE_KEY_ALIAS }}
+          DIPTYK_RELEASE_KEY_PASSWORD: ${{ secrets.DIPTYK_RELEASE_KEY_PASSWORD }}
+          DIPTYK_RELEASE_CERT_SHA256: ${{ secrets.DIPTYK_RELEASE_CERT_SHA256 }}
+        run: |
+          python3 tools/release/release_guard.py check-signing-env --mode ci
+
+      - name: Validate backlog, hygiene preflight, and release guard tests
+        run: |
+          python3 .agents/skills/oss-project-blueprint/scripts/backlog.py lint
+          bash .agents/skills/oss-project-blueprint/scripts/preflight.sh
+          python3 -m unittest tools/release/test_release_config_and_guard.py -v
 
       - name: Set up JDK 17
-        if: hashFiles('gradlew') != ''
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Gradle
-        if: hashFiles('gradlew') != ''
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
-        if: hashFiles('gradlew') != ''
+      - name: Run unit tests before building release APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Create GitHub Release
+      - name: Decode release keystore outside workspace
+        env:
+          DIPTYK_RELEASE_KEYSTORE_BASE64: ${{ secrets.DIPTYK_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          python3 -c '
+          import base64, os, pathlib, re
+          cleaned = re.sub(r"\s+", "", os.environ["DIPTYK_RELEASE_KEYSTORE_BASE64"])
+          raw = base64.b64decode(cleaned, validate=True)
+          if not raw:
+              raise SystemExit("Decoded keystore is empty")
+          dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / "diptyk-release.keystore"
+          dest.write_bytes(raw)
+          os.chmod(dest, 0o600)
+          '
+
+      - name: Build signed production release APK
+        env:
+          DIPTYK_RELEASE_STORE_FILE: ${{ runner.temp }}/diptyk-release.keystore
+          DIPTYK_RELEASE_STORE_PASSWORD: ${{ secrets.DIPTYK_RELEASE_STORE_PASSWORD }}
+          DIPTYK_RELEASE_KEY_ALIAS: ${{ secrets.DIPTYK_RELEASE_KEY_ALIAS }}
+          DIPTYK_RELEASE_KEY_PASSWORD: ${{ secrets.DIPTYK_RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK signing, certificate pin, and package metadata
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          DIPTYK_RELEASE_CERT_SHA256: ${{ secrets.DIPTYK_RELEASE_CERT_SHA256 }}
+        run: |
+          python3 tools/release/release_guard.py verify-apk \
+            --apk app/build/outputs/apk/release/app-release.apk \
+            --gradle app/build.gradle.kts \
+            --tag "$RELEASE_TAG" \
+            --require-cert-pin \
+            --stage-dir "$RUNNER_TEMP/release-dist"
+
+      - name: Remove temporary release keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/diptyk-release.keystore"
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: ${{ runner.temp }}/release-dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apk
+          path: release-dist
+
+      - name: Verify APK checksum before publication
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test -s "release-dist/diptyk-${RELEASE_TAG}.apk"
+          test -s "release-dist/diptyk-${RELEASE_TAG}.apk.sha256"
+          (cd release-dist && sha256sum -c "diptyk-${RELEASE_TAG}.apk.sha256")
+
+      - name: Stage a GitHub Release draft for owner review
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
+          draft: true
+          overwrite_files: false
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            app/build/outputs/apk/debug/*.apk
+            release-dist/diptyk-${{ inputs.tag }}.apk
+            release-dist/diptyk-${{ inputs.tag }}.apk.sha256

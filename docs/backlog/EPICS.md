@@ -14,6 +14,7 @@
 | **E14 — Daily use** | `v0.7.0` | 9/9 | Done |
 | **E15 — Studio and artwork** | `v0.8.0` | 4/4 | Done |
 | **E16 — Polish and accessibility** | `v0.9.0` | 1/1 | Done |
+| **E17 — Distribution readiness** | `v1.0.0` | 1/1 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -91,6 +92,12 @@
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E16-01 — Offer separate sound and haptic controls for shelf navigation](./tickets/E16-01-feedback.md) | `P0` | `M` | **Done** | — | ##80 |
+
+## E17 — Distribution readiness
+
+| Ticket | Prio | Size | Status | Depends on | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [E17-01 — Require verified release signing and stage drafts only](./tickets/E17-01-signing.md) | `P0` | `M` | **Done** | — | ##82 |
 
 ## E2 — Single-Row 3D Shelf & Library
 
