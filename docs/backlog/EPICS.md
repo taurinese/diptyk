@@ -13,7 +13,7 @@
 | **E13 — Library navigation** | `v0.6.0` | 3/3 | Done |
 | **E14 — Daily use** | `v0.7.0` | 9/9 | Done |
 | **E15 — Studio and artwork** | `v0.8.0` | 5/5 | Done |
-| **E16 — Polish and accessibility** | `v0.9.0` | 1/1 | Done |
+| **E16 — Polish and accessibility** | `v0.9.0` | 2/2 | Done |
 | **E17 — Distribution readiness** | `v1.0.0` | 1/1 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
@@ -93,6 +93,7 @@
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E16-01 — Offer separate sound and haptic controls for shelf navigation](./tickets/E16-01-feedback.md) | `P0` | `M` | **Done** | — | ##80 |
+| [E16-02 — Localize storage, backup, app drawer and laptop diagnostics](./tickets/E16-02-dialogs.md) | `P0` | `M` | **Done** | — | ##85 |
 
 ## E17 — Distribution readiness
 

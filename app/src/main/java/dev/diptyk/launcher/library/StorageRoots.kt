@@ -10,6 +10,7 @@ import android.os.storage.StorageManager
 import android.provider.Settings
 import android.widget.EditText
 import android.widget.Toast
+import dev.diptyk.launcher.R
 import java.io.File
 
 class StorageRoots(context: Context) {
@@ -39,16 +40,16 @@ class StorageRoots(context: Context) {
 
     private fun requestAccess(activity: Activity) {
         AlertDialog.Builder(activity)
-            .setTitle("Accéder aux jeux")
-            .setMessage("Pour lire les ROMs et recevoir des fichiers, autorise l’accès aux fichiers. Tu pourras revenir dans les outils du laptop à tout moment.")
-            .setNegativeButton("Plus tard", null)
-            .setPositiveButton("Paramètres") { _, _ ->
+            .setTitle(R.string.storage_access)
+            .setMessage(R.string.storage_access_message)
+            .setNegativeButton(R.string.storage_later, null)
+            .setPositiveButton(R.string.storage_settings) { _, _ ->
                 runCatching {
                     activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:${activity.packageName}")))
                 }.recoverCatching {
                     activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                }.onFailure { Toast.makeText(activity, "Paramètres indisponibles", Toast.LENGTH_LONG).show() }
+                }.onFailure { Toast.makeText(activity, R.string.storage_settings_missing, Toast.LENGTH_LONG).show() }
             }.show()
     }
 
@@ -61,12 +62,12 @@ class StorageRoots(context: Context) {
             setText(roots().joinToString("\n"))
         }
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("Dossiers de jeux")
-            .setMessage("Un chemin par ligne, contenant les dossiers des consoles. Wi-Fi Drop écrit dans /sdcard/ROMs.")
+            .setTitle(R.string.storage_title)
+            .setMessage(R.string.storage_paths)
             .setView(input)
-            .setPositiveButton("Enregistrer", null)
-            .setNegativeButton("Annuler", null)
-            .apply { if (volumes.isNotEmpty()) setNeutralButton("+ microSD", null) }
+            .setPositiveButton(R.string.storage_save, null)
+            .setNegativeButton(R.string.storage_cancel, null)
+            .apply { if (volumes.isNotEmpty()) setNeutralButton(R.string.storage_add_sd, null) }
             .show()
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
             input.setText((input.text.lines() + volumes).distinct().joinToString("\n"))
@@ -75,7 +76,7 @@ class StorageRoots(context: Context) {
             if (save(input.text.lines())) {
                 dialog.dismiss()
                 onSave()
-            } else input.error = "Indique un chemin absolu par ligne."
+            } else input.error = activity.getString(R.string.storage_invalid)
         }
     }
 }

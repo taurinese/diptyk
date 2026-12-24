@@ -1,5 +1,6 @@
 package dev.diptyk.launcher.backup
 
+import dev.diptyk.launcher.R
 import android.app.AlertDialog
 import android.content.Context
 import android.widget.Toast
@@ -21,9 +22,9 @@ class BackupDocuments(private val activity: AppCompatActivity) {
 
     private val open = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) AlertDialog.Builder(activity)
-            .setMessage("Remplacer les réglages, favoris et statistiques présents dans la sauvegarde ?")
+            .setMessage(activity.getString(R.string.replace_confirm))
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("Restaurer") { _, _ ->
+            .setPositiveButton(activity.getString(R.string.backup_restore)) { _, _ ->
                 perform(restore = true) {
                     val bytes = checkNotNull(activity.contentResolver.openInputStream(uri)).use { input ->
                         val buffer = ByteArray(SettingsBackup.MAX_BACKUP_BYTES + 1)
@@ -43,8 +44,8 @@ class BackupDocuments(private val activity: AppCompatActivity) {
     }
 
     fun show(filter: ShelfFilterMode) {
-        AlertDialog.Builder(activity).setTitle("Sauvegarde locale")
-            .setItems(arrayOf("Exporter", "Restaurer")) { _, index ->
+        AlertDialog.Builder(activity).setTitle(activity.getString(R.string.backup_local))
+            .setItems(arrayOf(activity.getString(R.string.backup_save), activity.getString(R.string.backup_restore))) { _, index ->
                 if (index == 0) {
                     activity.getSharedPreferences(LauncherSettings.DEFAULT_PREFS_NAME, Context.MODE_PRIVATE)
                         .edit().putString("shelf_filter", filter.name).apply()
@@ -64,9 +65,9 @@ class BackupDocuments(private val activity: AppCompatActivity) {
                 false
             }
             Toast.makeText(activity, when {
-                !success -> "Échec de la sauvegarde ou de la restauration. Vérifie le fichier et l’espace disponible."
-                restore -> "Réglages restaurés"
-                else -> "Sauvegarde créée"
+                !success -> activity.getString(R.string.backup_error)
+                restore -> activity.getString(R.string.backup_done)
+                else -> activity.getString(R.string.backup_created)
             }, Toast.LENGTH_LONG).show()
             if (restore && success) activity.recreate()
         }

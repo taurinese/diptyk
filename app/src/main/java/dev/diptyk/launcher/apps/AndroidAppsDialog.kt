@@ -1,5 +1,6 @@
 package dev.diptyk.launcher.apps
 
+import dev.diptyk.launcher.R
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -85,7 +86,7 @@ class AndroidAppsDialog(private val context: Context) {
     fun setGamesOnly(value: Boolean) {
         gamesOnly = value
         if (::gamesFilterButton.isInitialized) {
-            gamesFilterButton.text = if (value) "Jeux uniquement" else "Toutes les applications"
+            gamesFilterButton.text = if (value) context.getString(R.string.games_only) else context.getString(R.string.all_apps)
         }
         refreshAppList()
     }
@@ -162,7 +163,7 @@ class AndroidAppsDialog(private val context: Context) {
 
         // Title
         val title = TextView(context).apply {
-            text = "Applications    ·    X Jeux    Y Recherche    START Paramètres"
+            text = context.getString(R.string.apps_help)
             textSize = 20f
             setTextColor(Color.parseColor("#FAFAFA"))
             gravity = Gravity.CENTER
@@ -172,7 +173,7 @@ class AndroidAppsDialog(private val context: Context) {
 
         // Search bar
         searchEditText = EditText(context).apply {
-            hint = "Rechercher une application…"
+            hint = context.getString(R.string.apps_search)
             setTextColor(Color.parseColor("#FAFAFA"))
             setHintTextColor(Color.parseColor("#66FFFFFF"))
             textSize = 14f
@@ -194,7 +195,7 @@ class AndroidAppsDialog(private val context: Context) {
 
         // Game filter toggle
         gamesFilterButton = Button(context).apply {
-            text = "Toutes les applications"
+            text = context.getString(R.string.all_apps)
             textSize = 12f
             setTextColor(Color.parseColor("#FAFAFA"))
             background = GradientDrawable().apply {
@@ -240,7 +241,7 @@ class AndroidAppsDialog(private val context: Context) {
 
         // Settings shortcut
         val settingsButton = Button(context).apply {
-            text = "Paramètres Android"
+            text = context.getString(R.string.android_settings)
             textSize = 12f
             setTextColor(Color.parseColor("#7FB8FF"))
             background = GradientDrawable().apply {
@@ -276,14 +277,14 @@ class AndroidAppsDialog(private val context: Context) {
 
         if (visible.isEmpty()) {
             val empty = TextView(context).apply {
-                text = if (gamesOnly) "Aucun jeu trouvé" else "Aucune application trouvée"
+                text = if (gamesOnly) context.getString(R.string.no_games) else context.getString(R.string.no_apps)
                 textSize = 14f
                 setTextColor(Color.parseColor("#66FFFFFF"))
                 gravity = Gravity.CENTER
                 setPadding(0, 32, 0, 32)
             }
             appsContainer.addView(empty)
-            statusText.text = "0 application"
+            statusText.text = context.getString(R.string.apps_count, 0)
             return
         }
 
@@ -291,7 +292,7 @@ class AndroidAppsDialog(private val context: Context) {
             val itemView = TextView(context).apply {
                 text = buildString {
                     append(app.label)
-                    if (app.isGame) append("  [Jeu]")
+                    if (app.isGame) append(context.getString(R.string.game_badge))
                 }
                 textSize = 14f
                 setTextColor(Color.parseColor("#FAFAFA"))
@@ -314,7 +315,7 @@ class AndroidAppsDialog(private val context: Context) {
             appsContainer.addView(itemView, lp)
         }
 
-        statusText.text = "${visible.size} application${if (visible.size > 1) "s" else ""}"
+        statusText.text = context.getString(R.string.apps_count, visible.size)
         updateFocusHighlight()
     }
 
@@ -355,7 +356,7 @@ class AndroidAppsDialog(private val context: Context) {
 
     private fun openSettings() {
         runCatching { context.startActivity(buildSettingsIntent()) }.onFailure {
-            Toast.makeText(context, "Impossible d’ouvrir les paramètres", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.settings_error), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -366,7 +367,7 @@ class AndroidAppsDialog(private val context: Context) {
             context.startActivity(intent)
             dismiss()
         }.onFailure {
-            Toast.makeText(context, "Application non installée : ${app.label}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.app_not_installed, app.label), Toast.LENGTH_SHORT).show()
         }
     }
 }

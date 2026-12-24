@@ -76,4 +76,30 @@ class LauncherLanguageTest {
         next.setFilterMode(ShelfFilterMode.RECENTS)
         assertTrue(next.containsText("Aucun jeu récent"))
     }
+
+    @Test
+    @Config(qualifiers = "fr-rFR", sdk = [33])
+    fun manualEnglishOnFrenchDeviceReachesBackupDrawerAndStorage() {
+        LauncherLanguage.ENGLISH.save(app)
+        val owner = org.robolectric.Robolectric.buildActivity(dev.diptyk.launcher.display.MainActivity::class.java).setup()
+        val activity = owner.get()
+        fun latest() = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        dev.diptyk.launcher.library.StorageRoots(activity).edit(activity) {}
+        assertTrue(latest().window!!.decorView.containsText("Access your games"))
+        latest().dismiss()
+        dev.diptyk.launcher.apps.AndroidAppsDialog(activity).show()
+        assertTrue(latest().window!!.decorView.containsText("Android settings"))
+        latest().dismiss()
+        val laptop = dev.diptyk.launcher.ui.LaptopAction.BACKUP.ordinal
+        val display = org.robolectric.shadows.ShadowDisplayManager.addDisplay("w1240dp-h1080dp")
+        activity.handleDisplayChanged(display)
+        val zone = activity.activeLaptopZoneView!!
+        zone.moveFocus(laptop)
+        zone.confirmAction()
+        val list = (latest() as android.app.AlertDialog).listView
+        assertEquals("Export", list.adapter.getItem(0))
+        assertEquals("Restore", list.adapter.getItem(1))
+        latest().dismiss()
+        owner.pause().stop().destroy()
+    }
 }
