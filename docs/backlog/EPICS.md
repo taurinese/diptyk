@@ -9,7 +9,7 @@
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
 | **E11 — Reliable library and transfers** | `v0.4.0` | 4/4 | Done |
-| **E12 — Scalable shelf and index** | `v0.5.0` | 1/1 | Done |
+| **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 1/1 | Done |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
@@ -49,6 +49,7 @@
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [E12-01 — Bound Filament shelf work to the visible window](./tickets/E12-01-shelf.md) | `P0` | `M` | **Done** | — | ##53 |
+| [E12-02 — Show cached games before refreshing storage](./tickets/E12-02-index.md) | `P0` | `M` | **Done** | — | ##56 |
 
 ## E13 — Library navigation
 

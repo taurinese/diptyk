@@ -37,3 +37,6 @@ StorageRoots keeps an ordered list of paths. Scans deduplicate canonical paths a
 
 ## Shelf window
 The camera stays near the origin while a ring of nine reusable slots follows the selection. GLB instances share one asset per case format. Two off-thread decoders feed the render thread, downsampling covers and cancelling requests on rebind. Idle frames skip rendering. Device measurements are still required.
+
+## Local index
+Room 2.6.1 (AndroidX, Apache-2.0) manages a rebuildable SQLite index. The compiler runs only during the build. Read a snapshot for exactly the selected folders, then walk storage off the UI thread and update only changed rows in one transaction. Explicit migrations keep the snapshot. Favorites and user decisions stay outside the file cache.

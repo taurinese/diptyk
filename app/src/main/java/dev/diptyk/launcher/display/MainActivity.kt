@@ -19,13 +19,11 @@ import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.CoverFetcher
 import dev.diptyk.launcher.library.GameEntry
-import dev.diptyk.launcher.library.RomScanner
 import dev.diptyk.launcher.library.StorageRoots
 import dev.diptyk.launcher.library.ScanStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import dev.diptyk.launcher.library.LibraryIndex
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LauncherState
@@ -57,7 +55,7 @@ class MainActivity : AppCompatActivity() {
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
     private val storage by lazy { StorageRoots(this) }
-    private val scanLock = Mutex()
+    private val libraryIndex by lazy { LibraryIndex.forApp(applicationContext) }
     private var scanJob: Job? = null
     private var coverJob: Job? = null
     private var diagnostics = ""
@@ -360,10 +358,16 @@ class MainActivity : AppCompatActivity() {
                 updateTransferStatus(diagnostics)
                 return@launch
             }
+            val roots = storage.roots()
             val report = try {
-                scanLock.withLock {
-                    withContext(Dispatchers.IO) { RomScanner(storage.roots()).scan() }
+                if (cachedGames.isEmpty()) {
+                    val warm = libraryIndex.cached(roots)
+                    if (warm.isNotEmpty()) {
+                        cachedGames = warm
+                        syncBottomLibrary()
+                    }
                 }
+                libraryIndex.refresh(roots)
             } catch (_: SecurityException) {
                 updateTransferStatus("Accès au stockage refusé")
                 return@launch
