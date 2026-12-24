@@ -174,4 +174,23 @@ class LibraryBrowserTest {
         store.clear(alpha.id)
         assertEquals(games, store.applyTitles(games))
     }
+
+    @Test
+    fun metadataSearchAndSortKeepUnknownValuesLast() {
+        val store = dev.diptyk.launcher.library.GameMetadataStore(context)
+        store.save(alpha.id, dev.diptyk.launcher.library.GameMetadata(
+            year = 1995, genre = "Stratégie", developer = "Équipe", region = "PAL",
+        ))
+        store.save(sonic.id, dev.diptyk.launcher.library.GameMetadata(
+            year = 1999, genre = "Arcade", publisher = "Studio", region = "JP",
+        ))
+        val catalog = LibraryBrowserIndex(games, metadata, progress, store.searchDetails())
+        assertEquals(listOf(sonic, alpha, echo), catalog.find("", LibraryFilter.Year))
+        assertEquals(listOf(sonic, alpha, echo), catalog.find("", LibraryFilter.Genre))
+        assertEquals(listOf(alpha), catalog.find("equipe strategie 1995 pal gc"))
+        assertEquals(listOf(sonic), catalog.find("studio JP", LibraryFilter.Year))
+        assertEquals(listOf(alpha, echo, sonic), catalog.find(""))
+        store.clear(sonic.id)
+        assertEquals(listOf(sonic), catalog.find("studio"))
+    }
 }
