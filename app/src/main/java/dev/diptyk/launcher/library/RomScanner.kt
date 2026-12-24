@@ -219,6 +219,7 @@ class RomScanner(roots: List<File>) {
 
         val accumulator = SystemAccumulator(rootIndex)
         walk(spec, dir, "", accumulator, state)
+        accumulator.groupDiscs(dir)
         state.collect(accumulator.games)
 
         val status = when {
@@ -311,6 +312,42 @@ class RomScanner(roots: List<File>) {
         val unsupported = mutableListOf<String>()
         val issues = mutableListOf<ScanIssue>()
         var filesSeen = 0
+
+        /** Group after the complete walk, before counting games or assigning IDs. */
+        fun groupDiscs(dir: File) {
+            if (games.none { it.extension == "cue" || it.extension == "m3u" }) return
+            val hidden = mutableSetOf<String>()
+            val discs = games.asSequence()
+                .filter { it.extension != "m3u" && it.extension != "cue" }
+                .associateTo(mutableMapOf()) { it.relativePath to it.file }
+
+            val cues = games.filter { it.extension == "cue" }
+            if (cues.isNotEmpty()) {
+                val tracks = discs.filterTo(mutableMapOf()) { it.value.extension.equals("iso", ignoreCase = true) }
+                for (path in unsupported) {
+                    if (path.substringAfterLast('.').lowercase() in TRACK_EXTENSIONS) tracks[path] = dir.resolve(path)
+                }
+                for (cue in cues) {
+                    // Unverified CUEs stay visible as before, but cannot claim tracks or join playlists.
+                    val refs = DiscReferences.read(cue.file, cue.relativePath, tracks) ?: continue
+                    discs[cue.relativePath] = cue.file
+                    hidden += refs
+                }
+                unsupported.removeAll(hidden)
+            }
+
+            for (playlist in games) {
+                if (playlist.extension != "m3u") continue
+                val refs = DiscReferences.read(playlist.file, playlist.relativePath, discs)
+                if (refs == null) {
+                    unsupported += playlist.relativePath
+                    hidden += playlist.relativePath
+                } else {
+                    hidden += refs
+                }
+            }
+            games.removeAll { it.relativePath in hidden }
+        }
     }
 
     private class CandidateGame(
@@ -362,6 +399,8 @@ class RomScanner(roots: List<File>) {
 
     companion object {
         val DEFAULT_ROOTS: List<File> = listOf(File("/sdcard/ROMs"))
+
+        private val TRACK_EXTENSIONS = setOf("bin", "wav", "aiff", "mp3")
 
         private val TAG_REGEX = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
 
