@@ -435,7 +435,7 @@ class SettingsBackup internal constructor(
             },
             LauncherSettings.DEFAULT_PREFS_NAME to StoreSpec { key ->
                 when (key) {
-                    KEY_SWAP_SCREENS -> ValueKind.BOOL
+                    KEY_SWAP_SCREENS, "shelf_sound", "shelf_haptics" -> ValueKind.BOOL
                     "shelf_filter" -> ValueKind.FILTER
                     else -> null
                 }

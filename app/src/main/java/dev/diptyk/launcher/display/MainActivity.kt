@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private val backups = dev.diptyk.launcher.backup.BackupDocuments(this)
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
+    private val feedback by lazy { dev.diptyk.launcher.ui.ShelfFeedback(this) }
     private val shelfStateStore by lazy { dev.diptyk.launcher.state.ShelfStateStore(this) }
     private val storage by lazy { StorageRoots(this) }
     private val libraryIndex by lazy { LibraryIndex.forApp(applicationContext) }
@@ -165,6 +166,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        feedback.prepare()
         isActivityStarted = true
         primaryInteractionHost?.onStart()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -207,6 +209,7 @@ class MainActivity : AppCompatActivity() {
         displayManager.unregisterDisplayListener(displayListener)
         primaryInteractionHost?.onStop()
         detachSecondaryDisplay()
+        feedback.close()
         super.onStop()
     }
 
@@ -335,6 +338,7 @@ class MainActivity : AppCompatActivity() {
         when (action) {
             LaptopAction.RESUME -> resumeLastGame()
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
+            LaptopAction.FEEDBACK -> feedback.show(this)
             LaptopAction.LANGUAGE -> dev.diptyk.launcher.state.LauncherLanguage.showPicker(this)
             LaptopAction.BACKUP -> backups.show(activeShelfView?.filterMode ?: lastInteractionSnapshot.shelfFilterMode)
             LaptopAction.EMULATORS -> {
@@ -767,6 +771,7 @@ class MainActivity : AppCompatActivity() {
         host.shelfView.onSelectionChanged = { game ->
             if (game != null) {
                 shelfStateStore.saveSelectedGameId(launcherState.uiState.value.activeConsoleId, game.id)
+                feedback.selected(host.shelfView)
             }
             syncStudioScreenshot()
         }
