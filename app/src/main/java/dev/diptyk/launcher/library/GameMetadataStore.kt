@@ -23,6 +23,20 @@ class GameMetadataStore(
         }
     }
 
+    /** Build the searchable snapshot off the main thread, only for games with edits. */
+    fun searchDetails(): Map<String, GameMetadata> {
+        val fields = prefs.all
+        return fields.keys.asSequence().map { it.substringBeforeLast(':') }.distinct().associateWith { id ->
+            GameMetadata(
+                year = fields[key(id, KEY_YEAR)] as? Int,
+                genre = fields[key(id, KEY_GENRE)] as? String,
+                developer = fields[key(id, KEY_DEVELOPER)] as? String,
+                publisher = fields[key(id, KEY_PUBLISHER)] as? String,
+                region = fields[key(id, KEY_REGION)] as? String,
+            )
+        }
+    }
+
     fun save(gameId: String, metadata: GameMetadata) {
         val editor = prefs.edit()
         clearKeys(editor, gameId)

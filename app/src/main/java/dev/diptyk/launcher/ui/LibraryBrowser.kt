@@ -52,10 +52,11 @@ class LibraryBrowser internal constructor(
     private var editor: GameMetadataEditorDialog? = null
     private val progress = GameProgressStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val index by lazy { scope.async(worker) { LibraryBrowserIndex(games, metadata, progress) } }
+    private val index by lazy { scope.async(worker) { LibraryBrowserIndex(games, metadata, progress, overrides.searchDetails()) } }
     private var query: Job? = null
     private var menu: AlertDialog? = null
     private var filter: LibraryFilter = LibraryFilter.All
+    private var details = emptyMap<String, dev.diptyk.launcher.library.GameMetadata>()
     private var matches = emptyList<GameEntry>()
     private val french = context.resources.configuration.locales[0].language == "fr"
     private val rows = ListView(this.context)
@@ -79,6 +80,8 @@ class LibraryBrowser internal constructor(
         LibraryFilter.All -> tr("Tous", "All")
         LibraryFilter.Favorites -> tr("Favoris", "Favorites")
         LibraryFilter.Recent -> tr("Récents", "Recent")
+        LibraryFilter.Year -> tr("Année", "Year")
+        LibraryFilter.Genre -> "Genre"
         LibraryFilter.Playtime -> tr("Temps de jeu", "Playtime")
         is LibraryFilter.Status -> label(filter.status)
         is LibraryFilter.Collection -> "▤  ${filter.name}"
@@ -183,6 +186,7 @@ class LibraryBrowser internal constructor(
         val selection = filter
         query = scope.launch {
             val catalog = index.await()
+            details = catalog.details
             matches = withContext(worker) { catalog.find(text, selection) }
             adapter.notifyDataSetChanged()
             summary.text = if (matches.isEmpty()) tr("Aucun résultat", "No matches") else
@@ -199,7 +203,7 @@ class LibraryBrowser internal constructor(
     }
 
     private fun chooseFilter() {
-        val filters = listOf(LibraryFilter.All, LibraryFilter.Favorites, LibraryFilter.Recent, LibraryFilter.Playtime) +
+        val filters = listOf(LibraryFilter.All, LibraryFilter.Favorites, LibraryFilter.Recent, LibraryFilter.Playtime, LibraryFilter.Year, LibraryFilter.Genre) +
             GameStatus.entries.map { LibraryFilter.Status(it) } + progress.collections().map { LibraryFilter.Collection(it) }
         options(tr("Bibliothèque", "Library"), filters.map { label(it) }) {
             filter = filters[it]
@@ -332,6 +336,10 @@ class LibraryBrowser internal constructor(
                 if (metadata.isFavorite(game.id)) append("★  ")
                 append(game.title)
                 append("\n").append(SystemRegistry.specFor(game.systemId).displayName)
+                details[game.id]?.let { info ->
+                    info.year?.let { append("   ·   ").append(it) }
+                    info.genre?.let { append("   ·   ").append(it) }
+                }
                 progress.status(game.id)?.let { append("   ·   ").append(label(it)) }
                 val time = LibraryMetadataStore.formatPlaytime(metadata.playtimeMs(game.id))
                 if (time.isNotEmpty()) append("   ·   ").append(time)
