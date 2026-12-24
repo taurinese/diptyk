@@ -34,6 +34,8 @@ import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
+import dev.diptyk.launcher.ui.LibraryBrowser
+import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.LaptopZoneView
 import dev.diptyk.launcher.ui.TopStudioView
@@ -239,6 +241,7 @@ class MainActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
                 KeyEvent.KEYCODE_BUTTON_L2 -> { shelf.cycleFilter(-1); return true }
                 KeyEvent.KEYCODE_BUTTON_R2 -> { shelf.cycleFilter(1); return true }
+                KeyEvent.KEYCODE_BUTTON_START -> { showLibrary(); return true }
                 KeyEvent.KEYCODE_BUTTON_X -> { shelf.toggleSelectedFavorite(); return true }
                 KeyEvent.KEYCODE_BUTTON_Y -> { shelf.toggleInspect(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> if (shelf.controller.isInspecting) {
@@ -248,6 +251,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun showLibrary() {
+        LibraryBrowser(this, cachedGames, metadataStore) { game ->
+            val console = game.systemId.folderName
+            onSelectConsole(console)
+            launcherState.selectZone(StudioZone.SHELF)
+            activeShelfView?.let { shelf ->
+                shelf.setFilterMode(ShelfFilterMode.ALL)
+                applyFilteredGames(console)
+                val target = shelf.controller.games.indexOfFirst { it.id == game.id }
+                if (target >= 0) shelf.step(target - shelf.controller.selectedIndex)
+            }
+        }.apply {
+            setOnDismissListener { activeShelfView?.refreshMetadata() }
+            show()
+        }
     }
 
     private fun onSelectConsole(consoleId: String) {
@@ -635,6 +655,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncInteractionHost(host: InteractionSurfaceHost) {
         val ui = launcherState.uiState.value
+        host.shelfView.onBrowse = ::showLibrary
         host.showZone(ui.activeZone)
         host.consoleSwitcherView.setActiveConsoleId(ui.activeConsoleId)
         host.restoreSnapshot(lastInteractionSnapshot)
