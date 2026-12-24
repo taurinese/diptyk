@@ -33,7 +33,7 @@ class CoverCache(
     fun resolveCover(game: GameEntry, metadata: GameMetadata? = details(game.id)): File? =
         resolveLocalOnly(game, metadata) ?: resolveWithCandidates(game, listOf(game.rawFileName))
 
-    fun resolveWithCandidates(game: GameEntry, candidates: List<String>): File? {
+    fun resolveWithCandidates(game: GameEntry, candidates: List<String>, checkActive: () -> Unit = {}): File? {
         resolveLocalOnly(game)?.let { return it }
 
         val repo = SystemRegistry.specFor(game.systemId).libretroThumbRepo ?: return null
@@ -41,14 +41,22 @@ class CoverCache(
         val cached = cachedFileFor(game)
 
         for (candidate in candidates) {
+            checkActive()
             val url = buildLibretroUrl(repo, candidate)
-            val bytes = runCatching { downloader.download(url) }.getOrNull()
+            val bytes = try {
+                downloader.download(url)
+            } catch (_: java.io.IOException) {
+                null
+            }
+            checkActive()
             if (bytes != null && bytes.isNotEmpty()) {
                 targetDir.mkdirs()
-                val tmpFile = File(targetDir, "${sanitizeKey(game.rawFileName)}.tmp")
-                tmpFile.writeBytes(bytes)
-                if (!tmpFile.renameTo(cached)) {
-                    cached.writeBytes(bytes)
+                val tmpFile = File.createTempFile("cover-", ".part", targetDir)
+                try {
+                    tmpFile.writeBytes(bytes)
+                    checkActive()
+                    if (!tmpFile.renameTo(cached)) return null
+                } finally {
                     tmpFile.delete()
                 }
                 return cached
@@ -84,6 +92,19 @@ class CoverCache(
 }
 
 object HttpCoverDownloader : CoverDownloader {
+    private const val MAX_BYTES = 4 * 1024 * 1024
+
+    internal fun readBounded(input: java.io.InputStream, limit: Int): ByteArray? {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer, 0, minOf(buffer.size, limit - bytes.size() + 1))
+            if (count < 0) return bytes.toByteArray()
+            if (count == 0 || bytes.size() + count > limit) return null
+            bytes.write(buffer, 0, count)
+        }
+    }
+
     override fun download(url: String): ByteArray? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 4_000
@@ -91,8 +112,8 @@ object HttpCoverDownloader : CoverDownloader {
             setRequestProperty("User-Agent", "diptyk/0.3")
         }
         return try {
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                conn.inputStream.use { it.readBytes() }
+            if (conn.responseCode == HttpURLConnection.HTTP_OK && conn.contentLengthLong <= MAX_BYTES) {
+                conn.inputStream.use { readBounded(it, MAX_BYTES) }
             } else {
                 null
             }

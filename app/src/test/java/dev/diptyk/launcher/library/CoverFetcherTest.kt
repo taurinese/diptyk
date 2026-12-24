@@ -1,6 +1,8 @@
 package dev.diptyk.launcher.library
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -75,5 +77,44 @@ class CoverFetcherTest {
         val beforeCalls = calls.get()
         fetcher.fetchMissingCovers(listOf(game)) { _, _ -> }
         assertEquals(beforeCalls, calls.get())
+    }
+
+    private fun games() = (1..4).map { i ->
+        GameEntry("gc:$i", SystemId.GC, "Test $i", "Test $i (Europe)", File(tempFolder.root, "test$i.rvz"))
+    }
+
+    @Test fun cancelDuringLookupStopsFallbacksAndRemainingGames() = runTest {
+        var requests = 0
+        val job = launch(start = CoroutineStart.LAZY) {
+            val current = coroutineContext[kotlinx.coroutines.Job]!!
+            CoverFetcher(CoverCache(tempFolder.newFolder()) {
+                requests++
+                current.cancel()
+                null
+            }).fetchMissingCovers(games()) { _, _ -> error("Callback after cancellation") }
+        }
+        job.start()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertEquals(1, requests)
+    }
+
+    @Test fun unwritableCacheDoesNotCrashTheLauncher() = runTest {
+        val file = tempFolder.newFile("no-directory")
+        CoverFetcher(CoverCache(file) { byteArrayOf(1) }).fetchMissingCovers(games()) { _, _ ->
+            error("Must not report a cover that was not written")
+        }
+        assertTrue(file.isFile)
+    }
+
+    @Test fun unknownLengthHttpResponseIsBoundedEvenIfItNeverEnds() {
+        var count = 0
+        val stream = object : java.io.InputStream() {
+            override fun read(): Int { check(++count < 1000); return 42 }
+        }
+        assertNull(HttpCoverDownloader.readBounded(stream, 64))
+        assertEquals(65, count)
+        val valid = byteArrayOf(1, 2, 3)
+        assertTrue(valid.contentEquals(HttpCoverDownloader.readBounded(valid.inputStream(), 3)))
     }
 }
