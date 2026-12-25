@@ -276,9 +276,12 @@ class SettingsBackup internal constructor(
     }
 
     private fun parseAndValidate(json: String): ValidatedBackup {
-        if (json.length > MAX_BACKUP_BYTES || json.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
-            throw SettingsBackupException("Backup exceeds maximum allowed size of $MAX_BACKUP_BYTES bytes")
-        }
+        // A string never encodes to fewer bytes than it has characters, so an over-long one is
+        // rejected without scanning, and the rest is measured in place instead of being copied
+        // into a second array. Both checks run before any parsing.
+        if (json.length > MAX_BACKUP_BYTES) throw SettingsBackupException(sizeLimitMessage())
+        val utf8Bytes = utf8BytesUpTo(json, MAX_BACKUP_BYTES)
+        if (utf8Bytes > MAX_BACKUP_BYTES) throw SettingsBackupException(sizeLimitMessage())
         if (json.isBlank()) {
             throw SettingsBackupException("Backup payload is empty")
         }
@@ -286,7 +289,8 @@ class SettingsBackup internal constructor(
             throw SettingsBackupException("Backup payload contains binary NUL byte")
         }
 
-        val root = readBackupObject(json)
+        // The measured size also sets the aggregate set-member budget for legacy documents.
+        val root = readBackupObject(json, utf8Bytes)
         val rootKeys = root.keys()
         while (rootKeys.hasNext()) {
             val key = rootKeys.next()
@@ -525,9 +529,30 @@ class SettingsBackup internal constructor(
         const val FORMAT_ID = "diptyk-settings-backup"
         const val SCHEMA_VERSION = 1
 
-        const val MAX_BACKUP_BYTES = 1024 * 1024 // 1 MiB
+        /**
+         * Largest document accepted, in UTF-8 bytes. Measured dense exports: 1,618,385 bytes for
+         * 10,000 favorites with their launch times and playtime totals, 5,900,246 bytes for 10,000
+         * metadata records carrying a 340-character description each. 8 MiB holds both profiles
+         * with headroom, where the previous 1 MiB cap rejected both.
+         */
+        const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
+
+        /**
+         * The cap every earlier version enforced. A document at or under it keeps the limits it
+         * had, so anything that restored before still restores: its aggregate set-member budget
+         * follows its own UTF-8 size instead of [MAX_ARRAY_ITEMS].
+         */
+        const val LEGACY_BACKUP_BYTES = 1024 * 1024
         const val MAX_TOTAL_ENTRIES = 50_000
         const val MAX_SET_SIZE = 20_000
+
+        /**
+         * Set members a document past [LEGACY_BACKUP_BYTES] may carry in total, counted while the
+         * arrays are read rather than after a whole JSON tree exists. Documents at or under that
+         * cap are budgeted from their own bytes instead — every member costs at least three bytes
+         * (`"a"`) — so the densest legacy document is never rejected by the aggregate bound.
+         */
+        const val MAX_ARRAY_ITEMS = 100_000
         const val MAX_STRING_LENGTH = 512
         const val MAX_KEY_LENGTH = MAX_STRING_LENGTH + 32
         const val MAX_COLLECTION_NAME_LENGTH = 128
@@ -572,6 +597,37 @@ class SettingsBackup internal constructor(
 
         private fun hasControlChar(value: String): Boolean =
             value.any { it.code < 0x20 || it.code == 0x7F }
+
+        private fun sizeLimitMessage(): String =
+            "Backup exceeds maximum allowed size of $MAX_BACKUP_BYTES bytes"
+
+        /**
+         * Counts the UTF-8 bytes of [value] without allocating a second copy, stopping as soon as
+         * [limit] is passed. An unpaired surrogate is counted as three bytes, so the count never
+         * under-reports the payload the encoder would produce.
+         */
+        private fun utf8BytesUpTo(value: String, limit: Int): Int {
+            var bytes = 0
+            var index = 0
+            while (index < value.length) {
+                val char = value[index]
+                bytes += when {
+                    char.code < 0x80 -> 1
+                    char.code < 0x800 -> 2
+                    Character.isHighSurrogate(char) &&
+                        index + 1 < value.length &&
+                        Character.isLowSurrogate(value[index + 1]) -> {
+                        index++
+                        4
+                    }
+
+                    else -> 3
+                }
+                if (bytes > limit) return bytes
+                index++
+            }
+            return bytes
+        }
 
         private fun isValidConsoleId(value: String): Boolean =
             CONSOLE_ID_REGEX.matches(value)
