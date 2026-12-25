@@ -138,4 +138,10 @@
     <string name="details_publisher">Publisher · %1$s</string>
     <string name="details_players">Players · %1$s</string>
     <string name="details_empty">No details yet. Open the library with START and use X on a result to edit its details.</string>
+    <string name="history_title">Transfer history</string>
+    <string name="history_description">Last 30 files received via Wi-Fi Drop</string>
+    <string name="history_badge">View</string>
+    <string name="history_empty">No files received yet</string>
+    <string name="history_clear">Clear history</string>
+    <string name="history_confirm">Clear transfer history on this device? Imported files will remain in place.</string>
 </resources>

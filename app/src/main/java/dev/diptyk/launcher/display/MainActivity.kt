@@ -50,6 +50,7 @@ import dev.diptyk.launcher.ui.ZoneInputHandler
 import dev.diptyk.launcher.update.AppUpdateChecker
 import dev.diptyk.launcher.update.UpdateCheckResult
 import dev.diptyk.launcher.wifidrop.LanAddressResolver
+import dev.diptyk.launcher.wifidrop.TransferHistory
 import dev.diptyk.launcher.wifidrop.CoverImport
 import dev.diptyk.launcher.wifidrop.WifiDropServer
 import java.io.File
@@ -102,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private var sourceGames: List<GameEntry> = emptyList()
     private var cachedGames: List<GameEntry> = emptyList()
     private var lastAppliedConsoleId: String? = null
+    private val transferHistory by lazy { TransferHistory(applicationContext) }
     private var wifiDropServer: WifiDropServer? = null
     private var isActivityStarted: Boolean = false
     private var isReconcilingDisplays: Boolean = false
@@ -366,6 +368,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLaptopAction(action: LaptopAction) {
         when (action) {
+            LaptopAction.TRANSFER_HISTORY -> transferHistory.show(this)
             LaptopAction.RESUME -> resumeLastGame()
             LaptopAction.ANDROID_APPS -> dev.diptyk.launcher.apps.AndroidAppsDialog(this).show()
             LaptopAction.FEEDBACK -> feedback.show(this)
@@ -510,6 +513,7 @@ class MainActivity : AppCompatActivity() {
         val server = WifiDropServer(
             port = WifiDropServer.DEFAULT_PORT,
             onBatchReceived = { files ->
+                transferHistory.record(files)
                 val covers = files.filter { CoverImport.accepts(it.name) }
                     .mapTo(hashSetOf()) { it.parentFile?.name to it.nameWithoutExtension }
                 runOnUiThread {

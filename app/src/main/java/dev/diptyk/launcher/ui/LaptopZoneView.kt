@@ -28,6 +28,7 @@ enum class LaptopAction(@StringRes val title: Int, @StringRes val subtitle: Int,
     HOME_LAUNCHER(R.string.launcher_title, R.string.launcher_description, R.string.launcher_badge),
     SWAP_SCREENS(R.string.swap_title, R.string.swap_description, R.string.toggle_off),
     RESUME(R.string.resume_title, R.string.resume_description, R.string.resume_badge),
+    TRANSFER_HISTORY(R.string.history_title, R.string.history_description, R.string.history_badge),
     AUTO_UPDATE(R.string.update_title, R.string.update_description, R.string.update_badge),
 }
 

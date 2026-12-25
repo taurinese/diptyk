@@ -140,4 +140,10 @@
     <string name="details_publisher">Éditeur · %1$s</string>
     <string name="details_players">Joueurs · %1$s</string>
     <string name="details_empty">Aucune information. Ouvre la bibliothèque avec START, puis appuie sur X sur un résultat pour modifier sa fiche.</string>
+    <string name="history_title">Historique des transferts</string>
+    <string name="history_description">Les 30 derniers fichiers reçus par Wi-Fi Drop</string>
+    <string name="history_badge">Voir</string>
+    <string name="history_empty">Aucun fichier reçu</string>
+    <string name="history_clear">Effacer l’historique</string>
+    <string name="history_confirm">Effacer l’historique des transferts sur cet appareil ? Les fichiers importés seront conservés.</string>
 </resources>
