@@ -2,6 +2,7 @@ package dev.diptyk.launcher.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import dev.diptyk.launcher.wifidrop.TransferProgress
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -84,6 +85,14 @@ class LaptopZoneView(
         textSize = 13f
     }
 
+    private val progressView = TextView(context).apply {
+        visibility = GONE
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+
     private val lastTransferView = TextView(context).apply {
         text = strings.getString(R.string.wifi_waiting)
         setTextColor(Color.parseColor("#9CC7FF"))
@@ -115,6 +124,7 @@ class LaptopZoneView(
             addView(statusLabel)
             addView(urlView)
             addView(detailView)
+            addView(progressView)
             addView(lastTransferView)
             addView(qr, LinearLayout.LayoutParams(196, 196))
         }
@@ -187,10 +197,16 @@ class LaptopZoneView(
             statusLabel.setTextColor(Color.parseColor("#7CE8A4"))
             urlView.text = if (ipv4 != null) "http://$ipv4:$port" else "http://<ip-thor>:$port"
         } else {
+            setProgress(null)
             statusLabel.text = strings.getString(R.string.wifi_inactive)
             statusLabel.setTextColor(Color.parseColor("#66FFFFFF"))
             urlView.text = "http://—:$port"
         }
+    }
+
+    internal fun setProgress(progress: TransferProgress?) {
+        progressView.text = progress?.let { strings.getString(R.string.wifi_progress, it.percent, it.filename) }
+        progressView.visibility = if (progress == null) GONE else VISIBLE
     }
 
     fun setLastTransfer(message: String) {

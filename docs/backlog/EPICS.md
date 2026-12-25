@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
-| **E11 — Reliable library and transfers** | `v0.4.0` | 7/7 | Done |
+| **E11 — Reliable library and transfers** | `v0.4.0` | 8/8 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 4/4 | Done |
 | **E14 — Daily use** | `v0.7.0` | 10/10 | Done |
@@ -50,6 +50,7 @@
 | [E11-05 — Import folders, track sets and ZIP batches with explicit target checks](./tickets/E11-05-batch.md) | `P0` | `M` | **Done** | — | ##67 |
 | [E11-06 — Receive local game covers through the paired Wi-Fi Drop session](./tickets/E11-06-cover-drop.md) | `P0` | `M` | **Done** | — | ##93 |
 | [E11-07 — Review and clear recent Wi-Fi Drop imports from the laptop](./tickets/E11-07-history.md) | `P0` | `M` | **Done** | — | ##96 |
+| [E11-08 — Show live Wi-Fi Drop progress on the laptop](./tickets/E11-08-progress.md) | `P0` | `M` | **Done** | — | ##97 |
 
 ## E12 — Scalable shelf and index
 

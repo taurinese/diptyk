@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var cachedGames: List<GameEntry> = emptyList()
     private var lastAppliedConsoleId: String? = null
     private val transferHistory by lazy { TransferHistory(applicationContext) }
+    private var progressJob: Job? = null
     private var wifiDropServer: WifiDropServer? = null
     private var isActivityStarted: Boolean = false
     private var isReconcilingDisplays: Boolean = false
@@ -537,6 +538,11 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             server.start()
             wifiDropServer = server
+            progressJob = uiScope?.launch {
+                server.progress.collect { progress ->
+                    if (wifiDropServer === server) activeLaptopZoneView?.setProgress(progress)
+                }
+            }
             syncWifiDropUi()
         }.onFailure { err ->
             server.stop()
@@ -546,6 +552,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopWifiDropServer() {
+        progressJob?.cancel()
+        progressJob = null
         wifiDropServer?.stop()
         wifiDropServer = null
         syncWifiDropUi()
@@ -560,6 +568,7 @@ class MainActivity : AppCompatActivity() {
                 port = existing.boundPort,
                 code = existing.sessionCode,
             )
+            laptop?.setProgress(existing.progress.value)
         } else {
             laptop?.setServerState(
                 running = false,

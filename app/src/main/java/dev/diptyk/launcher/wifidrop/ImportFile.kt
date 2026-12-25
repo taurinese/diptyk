@@ -17,6 +17,7 @@ internal object ImportFile {
         collision: String? = null,
         crc: Long? = null,
         validate: (File) -> Unit = {},
+        progress: ((Int) -> Unit)? = null,
         finish: (java.io.OutputStream) -> Unit = {},
     ): File? {
         val dir = destination.parentFile!!
@@ -28,6 +29,8 @@ internal object ImportFile {
             temp.outputStream().use { out ->
                 val buffer = ByteArray(65536)
                 var left = size
+                var lastPercent = 0
+                progress?.invoke(0)
                 while (left > 0) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
                     val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
@@ -35,6 +38,13 @@ internal object ImportFile {
                     out.write(buffer, 0, count)
                     checksum?.update(buffer, 0, count)
                     left -= count
+                    if (progress != null) {
+                        val percent = (100.0 * (size - left) / size).toInt().coerceAtMost(99)
+                        if (percent > lastPercent) {
+                            lastPercent = percent
+                            progress(percent)
+                        }
+                    }
                 }
                 if (checksum?.value != crc) throw IOException("Archive checksum mismatch")
                 finish(out)
