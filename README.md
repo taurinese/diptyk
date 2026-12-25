@@ -29,6 +29,7 @@ The last tagged release is **v0.3.1**. Development builds still report this vers
 3. Scroll with the left stick, D-pad or a swipe. A launches, X toggles a favorite, L2/R2 cycle filters and Y opens inspection. Rotate with the stick, D-pad or touch. B closes inspection.
 4. Press START or tap the library control to search across systems. Use X or a long press on a result for game details.
 5. For Wi-Fi Drop, open a session from the laptop on a trusted network. Scan the QR or enter the temporary code in a browser. HTTP transfers are unencrypted. Leaving the laptop ends the session. Imports use internal storage.
+6. To send a cover, match the game name exactly (for example `Demo.png` for `Demo.rvz`). PNG, JPEG and WebP files up to 4 MiB are supported for games in the internal system folders. Choose a system if two games match. To replace a cover, send the same image format and confirm. A manual artwork path takes priority.
 
 The registry lists 22 systems. Emulator and core compatibility, display behavior and frame rates still require testing on the Thor. See [remaining validation](./docs/ROADMAP.md).
 

@@ -266,8 +266,15 @@ class WifiDropServer(
         val end = "\r\n--$boundary--".toByteArray(Charsets.US_ASCII)
         val payloadSize = (remaining - end.size - 2).coerceAtLeast(0)
         if (remaining <= end.size) throw IOException("Empty upload")
+        val isCover = CoverImport.accepts(safeName)
+        if (isCover && payloadSize > CoverImport.MAX_BYTES) {
+            writeResponse(output, 413, "Payload Too Large", "application/json", """{"error":"cover_size"}""")
+            return
+        }
         fun receive(destination: File): File? =
-            ImportFile.receive(destination, input, payloadSize, collision) { out ->
+            ImportFile.receive(destination, input, payloadSize, collision, validate = { temp ->
+                if (isCover) CoverImport.validate(temp, extensionOf(safeName))
+            }) { out ->
                 val trailer = ByteArray((remaining - payloadSize).toInt())
                 java.io.DataInputStream(input).readFully(trailer)
                 val prefix = trailer.size - end.size
@@ -292,7 +299,9 @@ class WifiDropServer(
 
         // A loose disc track follows the cue already sitting in a console folder.
         val target = queryTarget ?: RomExtensionRouter.existingTrackTarget(storageRoot, safeName)
-        when (val decision = RomExtensionRouter.route(safeName, target)) {
+        val decision = if (isCover) CoverImport.route(storageRoot, safeName, queryTarget)
+            else RomExtensionRouter.route(safeName, target)
+        when (decision) {
             is RouteDecision.Ambiguous -> {
                 _events.tryEmit(TransferEvent.UploadRejected(safeName, "Ambiguous extension"))
                 writeResponse(
@@ -326,10 +335,19 @@ class WifiDropServer(
                 return
             }
             is RouteDecision.Direct -> {
-                val destFile = RomExtensionRouter.destinationFile(storageRoot, decision.relativeDir, safeName)
+                val name = if (isCover) safeName.substringBeforeLast('.') + "." + extensionOf(safeName) else safeName
+                val destFile = RomExtensionRouter.destinationFile(storageRoot, decision.relativeDir, name)
                 if (destFile == null) {
                     writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid destination"}""")
                     return
+                }
+                if (isCover) {
+                    val previous = CoverImport.conflictingFormat(destFile)
+                    if (previous != null) {
+                        writeResponse(output, 409, "Conflict", "application/json",
+                            """{"error":"existing_cover","extension":"$previous"}""")
+                        return
+                    }
                 }
                 destFile.parentFile?.mkdirs()
                 val saved = receive(destFile)
@@ -604,7 +622,7 @@ class WifiDropServer(
                 <h1>dip/tyk · WI-FI DROP</h1>
                 <p>Réseau de confiance uniquement · transfert HTTP local non chiffré.</p>
                 <label>Code affiché sur la Thor <input id="code" type="password" maxlength="8" inputmode="numeric" autocomplete="off"></label>
-                <p>Glisse tes ROMs, BIOS ou archives .zip pour les trier automatiquement.</p>
+                <p>Glisse tes jeux, BIOS, ZIP et jaquettes. Pour une jaquette, utilise le nom exact du jeu avec .png, .jpg ou .webp (4 Mio max).</p>
                 <label class="dropzone" id="dropzone" for="file">
                   <strong>Glisse tes fichiers ici ou clique pour choisir un lot</strong>
                   <span>Multi-fichiers supporté · les .zip 3DS/DS/GC/PS2 sont décompressés automatiquement</span>
@@ -694,7 +712,10 @@ class WifiDropServer(
                 }
 
                 function addFiles(list) {
-                  files = Array.from(list);
+                  if (sending) return;
+                  // A cover is matched only after its companion game is published.
+                  const artwork = file => /[.](png|jpe?g|webp)$/i.test(file.name);
+                  files = Array.from(list).sort((a, b) => Number(artwork(a)) - Number(artwork(b)));
                   cancelled = false;
                   renderQueue();
                 }
@@ -725,7 +746,9 @@ class WifiDropServer(
                     return 'conflict';
                   }
                   st.className = 'st err';
-                  if (payload.error === 'invalid_target') {
+                  if (payload.error === 'existing_cover') {
+                    st.textContent = 'Jaquette existante · envoie le même format (.' + payload.extension + ')';
+                  } else if (payload.error === 'invalid_target') {
                     st.textContent = 'Cible incompatible · .' + (payload.extension || '') + ' pour ' + (payload.target || '');
                   } else if (payload.error === 'ambiguous') {
                     st.textContent = 'Choisis la console';
@@ -789,6 +812,11 @@ class WifiDropServer(
                       } else {
                         st.className = 'st err';
                         st.textContent = 'Erreur ' + xhr.status;
+                        if (/[.](png|jpe?g|webp)$/i.test(job.file.name)) {
+                          if (xhr.status === 415) st.textContent = 'Jeu introuvable · vérifie le nom';
+                          if (xhr.status === 413) st.textContent = 'Jaquette trop grande · 4 Mio max';
+                          if (xhr.status === 400) st.textContent = 'Image invalide ou transfert interrompu';
+                        }
                         if (xhr.status === 415 && /\.zip$/i.test(job.file.name)) {
                           for (const id of ['arcade','neogeo','psvita']) {
                             addChoice(picks, id.toUpperCase(), function () { job.target = id; uploadOne(job); });

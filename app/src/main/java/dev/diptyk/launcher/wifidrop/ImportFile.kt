@@ -16,6 +16,7 @@ internal object ImportFile {
         size: Long,
         collision: String? = null,
         crc: Long? = null,
+        validate: (File) -> Unit = {},
         finish: (java.io.OutputStream) -> Unit = {},
     ): File? {
         val dir = destination.parentFile!!
@@ -40,6 +41,7 @@ internal object ImportFile {
                 if (out.channel.size() == 0L) throw IOException("Empty file")
                 out.fd.sync()
             }
+            validate(temp)
             return publish(temp, destination, collision)
         } finally {
             temp.delete()
