@@ -42,6 +42,9 @@ import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.ui.LaptopAction
 import dev.diptyk.launcher.ui.LaptopZoneView
 import dev.diptyk.launcher.ui.TopStudioView
+import android.view.InputDevice
+import android.view.MotionEvent
+import dev.diptyk.launcher.ui.ShelfInput
 import dev.diptyk.launcher.ui.ZoneInputHandler
 import dev.diptyk.launcher.update.AppUpdateChecker
 import dev.diptyk.launcher.update.UpdateCheckResult
@@ -64,6 +67,9 @@ class MainActivity : AppCompatActivity() {
     private val backups = dev.diptyk.launcher.backup.BackupDocuments(this)
     val launcherState = LauncherState()
     private val zoneInputHandler = ZoneInputHandler(launcherState)
+    private val shelfInput = ShelfInput {
+        if (launcherState.uiState.value.activeZone == StudioZone.SHELF) activeShelfView else null
+    }
     private val feedback by lazy { dev.diptyk.launcher.ui.ShelfFeedback(this) }
     private val shelfStateStore by lazy { dev.diptyk.launcher.state.ShelfStateStore(this) }
     private val storage by lazy { StorageRoots(this) }
@@ -173,6 +179,7 @@ class MainActivity : AppCompatActivity() {
         uiScope = scope
         scope.launch {
             launcherState.uiState.collect { ui ->
+                if (ui.activeZone != StudioZone.SHELF || ui.activeConsoleId != lastAppliedConsoleId) shelfInput.stop()
                 activeTopStudioView?.render(ui.activeConsoleId, ui.activeZone)
                 activeInteractionHost?.showZone(ui.activeZone)
                 activeConsoleSwitcherView?.setActiveConsoleId(ui.activeConsoleId)
@@ -199,6 +206,21 @@ class MainActivity : AppCompatActivity() {
             is SessionFinishResult.Discarded,
             SessionFinishResult.None -> Unit
         }
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && shelfInput.motion(event)) return true
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) shelfInput.stop()
+        super.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onPause() {
+        shelfInput.stop()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -263,9 +285,8 @@ class MainActivity : AppCompatActivity() {
 
         val shelf = activeShelfView
         if (shelf != null && activeZone == StudioZone.SHELF) {
+            if (shelfInput.key(shelf, keyCode, event?.repeatCount ?: 0)) return true
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> { shelf.step(-1); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { shelf.step(1); return true }
                 KeyEvent.KEYCODE_BUTTON_L2 -> { shelf.cycleFilter(-1); return true }
                 KeyEvent.KEYCODE_BUTTON_R2 -> { shelf.cycleFilter(1); return true }
                 KeyEvent.KEYCODE_BUTTON_START -> { showLibrary(); return true }
@@ -567,6 +588,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchGame(game: GameEntry): Boolean {
+        shelfInput.stop()
         activeShelfView?.onStopRendering()
         var launched = false
         EmulatorLauncher.launch(this, game).onSuccess {
