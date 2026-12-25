@@ -12,9 +12,7 @@ import dev.diptyk.launcher.state.ShelfStateStore
 import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -135,22 +133,7 @@ class SettingsBackup internal constructor(
             throw SettingsBackupException("Backup payload contains binary NUL byte")
         }
 
-        val tokener = JSONTokener(json)
-        val parsed = try {
-            tokener.nextValue()
-        } catch (e: JSONException) {
-            throw SettingsBackupException("Malformed JSON backup", e)
-        }
-        val root = parsed as? JSONObject
-            ?: throw SettingsBackupException("Backup root must be a JSON object")
-
-        while (tokener.more()) {
-            val ch = tokener.next()
-            if (ch != '\u0000' && !ch.isWhitespace()) {
-                throw SettingsBackupException("Unexpected trailing content after JSON backup")
-            }
-        }
-
+        val root = readBackupObject(json)
         val rootKeys = root.keys()
         while (rootKeys.hasNext()) {
             val key = rootKeys.next()
