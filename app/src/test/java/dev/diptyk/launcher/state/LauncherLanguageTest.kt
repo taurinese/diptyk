@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import dev.diptyk.launcher.R
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.LaptopZoneView
@@ -101,5 +102,19 @@ class LauncherLanguageTest {
         assertEquals("Restore", list.adapter.getItem(1))
         latest().dismiss()
         owner.pause().stop().destroy()
+    }
+
+    @Test
+    fun fileAndGameCountsFollowTheActiveLocale() {
+        val french = system(Locale.FRANCE).resources
+        val english = system(Locale.US).resources
+        fun counts(resources: android.content.res.Resources, id: Int) =
+            (0..2).map { resources.getQuantityString(id, it, it) }
+        assertEquals(listOf("0 jeu", "1 jeu", "2 jeux"), counts(french, R.plurals.game_count))
+        assertEquals(listOf("0 games", "1 game", "2 games"), counts(english, R.plurals.game_count))
+        assertEquals(listOf("0 fichier reçu", "1 fichier reçu", "2 fichiers reçus"),
+            counts(french, R.plurals.received_files))
+        assertEquals(listOf("0 files received", "1 file received", "2 files received"),
+            counts(english, R.plurals.received_files))
     }
 }
