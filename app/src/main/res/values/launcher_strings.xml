@@ -132,4 +132,10 @@
     <string name="game_badge">  [Game]</string>
     <string name="settings_error">Could not open settings</string>
     <string name="app_not_installed">App not installed · %1$s</string>
+    <string name="shelf_details">Details</string>
+    <string name="details_close">Close</string>
+    <string name="details_studio">Studio · %1$s</string>
+    <string name="details_publisher">Publisher · %1$s</string>
+    <string name="details_players">Players · %1$s</string>
+    <string name="details_empty">No details yet. Open the library with START and use X on a result to edit its details.</string>
 </resources>

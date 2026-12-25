@@ -313,6 +313,34 @@ class BottomShelfView(
         }
     }
 
+    private var details: InspectionDetails? = null
+    internal val showingDetails get() = details != null
+
+    internal fun handleDetailsKey(key: Int, repeat: Int): Boolean = details?.handle(key, repeat) == true
+
+    internal fun showDetails() {
+        val game = controller.selectedGame ?: return
+        if (!controller.isInspecting || showingDetails) return
+        val panel = InspectionDetails(context, game, ::closeDetails)
+        // Keep the Filament surface alive while hiding background controls from focus and TalkBack.
+        setShelfControlsVisibility(INVISIBLE)
+        details = panel
+        addView(panel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun closeDetails() {
+        removeView(details ?: return)
+        details = null
+        setShelfControlsVisibility(VISIBLE)
+    }
+
+    private fun setShelfControlsVisibility(state: Int) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child !== surfaceView) child.visibility = state
+        }
+    }
+
     fun toggleInspect() {
         controller.toggleInspect()
         refreshFooter()
@@ -379,6 +407,7 @@ class BottomShelfView(
     }
 
     private fun refreshFooter() {
+        closeDetails()
         val game = controller.selectedGame
         if (game == null) {
             titleView.text = when (filterMode) {
@@ -408,6 +437,7 @@ class BottomShelfView(
         val prompts = if (controller.isInspecting) {
             listOf(
                 glyphs.back to R.string.shelf_put_back,
+                glyphs.favorite to R.string.shelf_details,
                 glyphs.play to R.string.shelf_play,
             )
         } else {
@@ -471,6 +501,7 @@ class BottomShelfView(
                         R.string.shelf_filter -> cycleFilter(1)
                         R.string.shelf_favorite -> toggleSelectedFavorite()
                         R.string.shelf_play -> launchSelected()
+                        R.string.shelf_details -> showDetails()
                         R.string.shelf_put_back -> exitInspect()
                         R.string.shelf_inspect -> toggleInspect()
                     }
