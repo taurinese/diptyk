@@ -105,7 +105,14 @@ class DenseBackupTest {
     /** Exports through the production document operation and returns the written UTF-8 bytes. */
     private fun export(ctx: Context): ByteArray {
         val output = ByteArrayOutputStream()
-        assertEquals(0, exportBackupDocument(ctx) { output })
+        assertEquals(
+            0,
+            exportBackupDocument(
+                ctx,
+                openInput = { ByteArrayInputStream(ByteArray(0)) },
+                openOutput = { output },
+            ),
+        )
         return output.toByteArray()
     }
 

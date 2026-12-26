@@ -121,6 +121,8 @@
     <string name="backup_save">Exporter</string>
     <string name="backup_local">Sauvegarde locale</string>
     <string name="backup_error">Échec de la sauvegarde ou de la restauration. Vérifie le fichier et l’espace disponible.</string>
+    <string name="backup_destination_refused">Sauvegarde non créée : le fichier choisi contient déjà des données ou ne peut pas être vérifié. Choisis un nouveau nom de fichier et réessaie.</string>
+    <string name="backup_migration_reminder">Cet export exclut tes notes et les liens vers tes captures et jaquettes. Copie tes notes avant de changer d’installation. Réassocie les images après la migration.</string>
     <string name="backup_done">Réglages restaurés</string>
     <string name="backup_created">Sauvegarde créée</string>
     <plurals name="backup_created_skipped">
