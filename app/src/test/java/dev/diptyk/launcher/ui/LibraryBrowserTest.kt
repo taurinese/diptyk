@@ -8,7 +8,10 @@ import android.widget.EditText
 import android.widget.ListView
 import androidx.test.core.app.ApplicationProvider
 import dev.diptyk.launcher.library.GameEntry
+import dev.diptyk.launcher.library.RegionalEditionIndex
+import dev.diptyk.launcher.library.RomScanner
 import dev.diptyk.launcher.library.SystemId
+import dev.diptyk.launcher.state.EditionPreferenceStore
 import dev.diptyk.launcher.state.GameProgressStore
 import dev.diptyk.launcher.state.GameStatus
 import dev.diptyk.launcher.state.LibraryMetadataStore
@@ -192,5 +195,345 @@ class LibraryBrowserTest {
         assertEquals(listOf(alpha, echo, sonic), catalog.find(""))
         store.clear(sonic.id)
         assertEquals(listOf(sonic), catalog.find("studio"))
+    }
+
+    private fun regional(stem: String, system: SystemId = SystemId.GC, dir: String = "") = GameEntry(
+        "${system.folderName}:${if (dir.isEmpty()) "$stem.iso" else "$dir/$stem.iso"}",
+        system, RomScanner.cleanDisplayTitle(stem), stem,
+        File(system.folderName, if (dir.isEmpty()) "$stem.iso" else "$dir/$stem.iso"),
+        if (dir.isEmpty()) "$stem.iso" else "$dir/$stem.iso",
+    )
+
+    @Test
+    fun longPressShowsRegionalEditionsActionOnlyWhenGrouped() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val solo = game("Solo Game", SystemId.GC)
+        val withEditions = LibraryBrowser(activity, listOf(usa, japan), metadata, {}, Dispatchers.Main.immediate)
+        withEditions.show()
+        val rows = withEditions.findViewById<ListView>(android.R.id.list)
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(5, menu.listView.count)
+        withEditions.dismiss()
+
+        val withoutEditions = LibraryBrowser(activity, listOf(solo), metadata, {}, Dispatchers.Main.immediate)
+        withoutEditions.show()
+        val soloRows = withoutEditions.findViewById<ListView>(android.R.id.list)
+        soloRows.onItemLongClickListener!!.onItemLongClick(soloRows, null, 0, 0)
+        val soloMenu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(4, soloMenu.listView.count)
+        withoutEditions.dismiss()
+    }
+
+    @Test
+    fun chooseSelectsExactRowIdRegardlessOfPreferredEdition() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        // Press A on each row: each must select its own exact ID, never the preferred one
+        for (position in 0 until 2) {
+            val chosen = mutableListOf<GameEntry>()
+            val dialog = LibraryBrowser(activity, regionalGames, metadata, chosen::add, Dispatchers.Main.immediate)
+            dialog.show()
+            val rows = dialog.findViewById<ListView>(android.R.id.list)
+            rows.requestFocusFromTouch()
+            rows.setSelection(position)
+            val expected = rows.adapter.getItem(position) as GameEntry
+            dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A))
+            assertEquals("Row $position must select its own ID", listOf(expected.id), chosen.map { it.id })
+            assertFalse(dialog.isShowing)
+        }
+    }
+
+    @Test
+    fun individualFavoriteRowSelectsItsOwnIdNotThePreferred() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        metadata.toggleFavorite(usa.id)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        val chosen = mutableListOf<GameEntry>()
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, chosen::add, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        rows.requestFocusFromTouch()
+
+        // Find the USA row (the favorite) and press A on it
+        for (position in 0 until rows.count) {
+            if ((rows.adapter.getItem(position) as GameEntry).id == usa.id) {
+                rows.setSelection(position)
+                break
+            }
+        }
+        dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A))
+        assertEquals(listOf(usa.id), chosen.map { it.id })
+        assertTrue(metadata.isFavorite(usa.id))
+    }
+
+    @Test
+    fun rowsShowRegionLabelsAndPreferredIndicatorSeparatelyFromFavorite() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        metadata.toggleFavorite(usa.id)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+
+        for (position in 0 until rows.count) {
+            val game = rows.adapter.getItem(position) as GameEntry
+            val view = rows.adapter.getView(position, null, rows) as android.widget.TextView
+            val text = view.text.toString()
+            // Region label must appear since the scanner strips it from the display title
+            if (game.id == usa.id) {
+                assertTrue("USA row should show [USA]: $text", text.contains("USA"))
+                assertTrue("USA row is favorite: $text", text.contains("★"))
+                assertFalse("USA row is not preferred: $text", text.contains("▶"))
+            } else {
+                assertTrue("Japan row should show [Japan]: $text", text.contains("Japan"))
+                assertTrue("Japan row is preferred: $text", text.contains("▶"))
+                assertFalse("Japan row is not favorite: $text", text.contains("★"))
+            }
+        }
+        dialog.dismiss()
+    }
+
+    @Test
+    fun editionsDialogSetsAndClearsPersistentPreference() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        val prefs = EditionPreferenceStore(activity)
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+
+        // Long-press first row, open Regional editions (index 4)
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+
+        // Editions dialog lists both members, no Open preferred or Clear rows yet
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(2, editions.listView.count)
+
+        // Pick the second member (sorted by region label: Japan=0, USA=1)
+        editions.listView.performItemClick(null, 1, 1)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        assertEquals(usa.id, prefs.preferred(key))
+
+        // Reopen editions dialog: 2 members + Open preferred + Clear preference
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+        val editions2 = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(4, editions2.listView.count)
+
+        // Clear preference (last row)
+        editions2.listView.performItemClick(null, 3, 3)
+        assertNull(prefs.preferred(key))
+        dialog.dismiss()
+    }
+
+    @Test
+    fun editionsDialogOpenPreferredActionOpensThePreferredFile() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        val chosen = mutableListOf<GameEntry>()
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, chosen::add, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+
+        // Long-press any row, open Regional editions
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+
+        // Dialog: [Japan, USA, Open preferred, Clear preference]
+        // Members sorted by region label: Japan=0, USA=1. Open preferred=2, Clear=3.
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(4, editions.listView.count)
+        editions.listView.performItemClick(null, 2, 2)
+
+        // The preferred file (Japan) is opened, not the long-pressed one
+        assertEquals(listOf(japan.id), chosen.map { it.id })
+        assertFalse(dialog.isShowing)
+    }
+
+    @Test
+    fun openPreferredValidatesMembershipAndHandlesStalePreference() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val europe = regional("Sonic Adventure (Europe)")
+        val allThree = listOf(usa, japan, europe)
+        val key = RegionalEditionIndex(allThree).groupOf(usa.id)!!.key
+        // Set preference to a game ID that is NOT in the current group (stale/renamed)
+        EditionPreferenceStore(activity).setPreferred(key, "gc:Nonexistent (Japan).iso")
+
+        val chosen = mutableListOf<GameEntry>()
+        val dialog = LibraryBrowser(activity, allThree, metadata, chosen::add, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+
+        // The stale preferred ID is not a group member: no "Open preferred" row appears
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        // 3 members + Clear preference (stale ID exists in store) = 4, but NO Open preferred
+        // because the preferred ID is not a valid member
+        val itemTexts = (0 until editions.listView.count).map {
+            editions.listView.adapter.getItem(it).toString()
+        }
+        assertFalse("No Open preferred for stale ID: $itemTexts",
+            itemTexts.any { it.contains("Open preferred") || it.contains("Ouvrir") })
+        dialog.dismiss()
+    }
+
+    @Test
+    fun gamepadXOpensEditionsDialogForGroupedGame() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val dialog = LibraryBrowser(activity, listOf(usa, japan), metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        rows.requestFocusFromTouch()
+        rows.setSelection(0)
+        dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_X))
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(5, menu.listView.count)
+        dialog.dismiss()
+    }
+
+    @Test
+    fun gamepadOpensPreferredViaEditionsDialog() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        val chosen = mutableListOf<GameEntry>()
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, chosen::add, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        rows.requestFocusFromTouch()
+        rows.setSelection(0)
+
+        // X opens the edit menu, select Regional editions (index 4)
+        dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_X))
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        menu.listView.performItemClick(null, 4, 4)
+
+        // In the editions dialog, select "Open preferred" (index 2: after 2 members)
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        editions.listView.performItemClick(null, 2, 2)
+
+        assertEquals(listOf(japan.id), chosen.map { it.id })
+        assertFalse(dialog.isShowing)
+    }
+
+    @Test
+    fun preferredEditionNeverAffectsIndividualFavoritesOrProgress() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+
+        metadata.toggleFavorite(usa.id)
+        progress.setStatus(usa.id, GameStatus.FINISHED)
+        metadata.addPlaytime(usa.id, 60_000)
+
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+
+        assertTrue(metadata.isFavorite(usa.id))
+        assertEquals(GameStatus.FINISHED, progress.status(usa.id))
+        assertEquals(60_000, metadata.playtimeMs(usa.id))
+        assertFalse(metadata.isFavorite(japan.id))
+        assertNull(progress.status(japan.id))
+
+        EditionPreferenceStore(activity).clear(key)
+        assertTrue(metadata.isFavorite(usa.id))
+        assertEquals(GameStatus.FINISHED, progress.status(usa.id))
+    }
+
+    @Test
+    fun editionsDialogUsesPlayMarkerForPreferredNotFavoriteStar() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val regionalGames = listOf(usa, japan)
+        val key = RegionalEditionIndex(regionalGames).groupOf(usa.id)!!.key
+        EditionPreferenceStore(activity).setPreferred(key, japan.id)
+        // USA is a favorite; Japan is the preferred edition
+        metadata.toggleFavorite(usa.id)
+
+        val dialog = LibraryBrowser(activity, regionalGames, metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        val itemTexts = (0 until editions.listView.count).map {
+            editions.listView.adapter.getItem(it).toString()
+        }
+        // The preferred edition (Japan) must use ▶, not ★, in the editions menu
+        val japanItem = itemTexts.first { it.contains("Japan") }
+        assertTrue("Preferred must use ▶ in menu: $japanItem", japanItem.contains("▶"))
+        assertFalse("Preferred must not use ★ in menu: $japanItem", japanItem.contains("★"))
+        // The non-preferred edition (USA) must have neither marker in the menu
+        val usaItem = itemTexts.first { it.contains("USA") }
+        assertFalse("Non-preferred must not use ▶ in menu: $usaItem", usaItem.contains("▶"))
+        assertFalse("Non-preferred must not use ★ in menu: $usaItem", usaItem.contains("★"))
+        dialog.dismiss()
+    }
+
+    @Test
+    fun browserHandlesTenThousandGamesWithRegionalEditions() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val many = mutableListOf<GameEntry>()
+        for (i in 0 until 5_000) {
+            many += regional("Game $i (USA)")
+            many += regional("Game $i (Japan)")
+        }
+        val chosen = mutableListOf<GameEntry>()
+        val dialog = LibraryBrowser(activity, many, metadata, chosen::add, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        assertEquals(10_000, rows.count)
+
+        // Search still works
+        val search = dialog.findViewById<EditText>(android.R.id.input)
+        search.setText("Game 4999")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(2, rows.count)
+
+        // Long-press shows editions action
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(5, menu.listView.count)
+        dialog.dismiss()
     }
 }
