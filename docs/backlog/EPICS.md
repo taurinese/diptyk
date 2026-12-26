@@ -15,7 +15,7 @@
 | **E15 — Studio and artwork** | `v0.8.0` | 6/6 | Done |
 | **E16 — Polish and accessibility** | `v0.9.0` | 4/4 | Done |
 | **E17 — Distribution readiness** | `v1.0.0` | 2/2 | Done |
-| **E18 — In-game companion** | `v1.1.0` | 0/6 | In Progress |
+| **E18 — In-game companion** | `v1.1.0` | 1/6 | Todo |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -121,7 +121,7 @@
 
 | Ticket | Prio | Size | Status | Depends on | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [E18-01 — Keep a private per-game journal in the library](./tickets/E18-01-game-journal.md) | `P0` | `M` | **In Progress** | E14-13 | #132 |
+| [E18-01 — Keep a private per-game journal in the library](./tickets/E18-01-game-journal.md) | `P0` | `M` | **Done** | E14-13 | #132 |
 | [E18-02 — Show a journal on the Thor during supported games](./tickets/E18-02-second-screen.md) | `P0` | `M` | **Todo** | E18-01 | #133 |
 | [E18-03 — Read and search a personal guide offline](./tickets/E18-03-offline-guides.md) | `P1` | `M` | **Todo** | E18-02 | #134 |
 | [E18-04 — Pan and zoom a local map while playing](./tickets/E18-04-interactive-map.md) | `P1` | `M` | **Todo** | E18-03 | #135 |
