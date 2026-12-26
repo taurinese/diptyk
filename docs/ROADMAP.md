@@ -10,6 +10,10 @@ The release target is AYN Thor on Android 13. A milestone requires device eviden
 - v0.8.0 — Editable artwork and metadata, studio reactions and offline defaults.
 - v0.9.0 — French and English, optional sound and haptics, accessibility and battery checks.
 - v1.0.0 — Thor validation, migration rehearsal, signed APK, GitHub Releases and Obtainium.
+- v1.1.0 — Offline per-game journal, guides, interactive maps, statistics and optional second-screen companion.
+- v1.2.0 — Automatic metadata and artwork matching with manual overrides, including case backs and spines.
+- v1.3.0 — Customizable studio, lighting and transitions.
+- v1.4.0 — Steam library shortcuts, GameNative and PC streaming integrations.
 
 Other devices and a dedicated single-screen interface are deferred. No gameplay video, music, telemetry or required accounts.
 

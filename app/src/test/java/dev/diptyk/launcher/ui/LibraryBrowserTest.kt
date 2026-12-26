@@ -215,7 +215,7 @@ class LibraryBrowserTest {
         val rows = withEditions.findViewById<ListView>(android.R.id.list)
         rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
         val menu = ShadowDialog.getLatestDialog() as AlertDialog
-        assertEquals(5, menu.listView.count)
+        assertEquals(6, menu.listView.count)
         withEditions.dismiss()
 
         val withoutEditions = LibraryBrowser(activity, listOf(solo), metadata, {}, Dispatchers.Main.immediate)
@@ -223,7 +223,7 @@ class LibraryBrowserTest {
         val soloRows = withoutEditions.findViewById<ListView>(android.R.id.list)
         soloRows.onItemLongClickListener!!.onItemLongClick(soloRows, null, 0, 0)
         val soloMenu = ShadowDialog.getLatestDialog() as AlertDialog
-        assertEquals(4, soloMenu.listView.count)
+        assertEquals(5, soloMenu.listView.count)
         withoutEditions.dismiss()
     }
 
@@ -419,7 +419,7 @@ class LibraryBrowserTest {
         rows.setSelection(0)
         dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_X))
         val menu = ShadowDialog.getLatestDialog() as AlertDialog
-        assertEquals(5, menu.listView.count)
+        assertEquals(6, menu.listView.count)
         dialog.dismiss()
     }
 
@@ -533,7 +533,101 @@ class LibraryBrowserTest {
         // Long-press shows editions action
         rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
         val menu = ShadowDialog.getLatestDialog() as AlertDialog
-        assertEquals(5, menu.listView.count)
+        assertEquals(6, menu.listView.count)
         dialog.dismiss()
+    }
+
+    @Test
+    fun journalActionOpensTheNoteAndKeepsExistingIndicesWithRegionalEditions() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Sonic Adventure (USA)")
+        val japan = regional("Sonic Adventure (Japan)")
+        val dialog = LibraryBrowser(activity, listOf(usa, japan), metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        val target = rows.getItemAtPosition(0) as GameEntry
+        val other = if (target.id == usa.id) japan else usa
+
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(6, menu.listView.count)
+        assertEquals("Regional editions", menu.listView.adapter.getItem(4).toString())
+        assertEquals("Journal", menu.listView.adapter.getItem(5).toString())
+
+        menu.listView.performItemClick(null, 5, 5)
+        val journalDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals("", journalDialog.findViewById<EditText>(android.R.id.edit).text.toString())
+        journalDialog.findViewById<EditText>(android.R.id.edit).setText("Boss final en deux essais")
+        journalDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Boss final en deux essais", GameJournal(activity).note(target.id))
+        assertEquals("", GameJournal(activity).note(other.id))
+
+        // Journal kept every pre-existing action index: 4 still opens regional editions.
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+        val editions = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(2, editions.listView.count)
+        dialog.dismiss()
+    }
+
+    @Test
+    fun journalNotesStayWithTheirOwnGameEvenForIdenticalTitles() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usa = regional("Metroid Prime (USA)")
+        val backup = regional("Metroid Prime (USA)", dir = "backup")
+        val dialog = LibraryBrowser(activity, listOf(usa, backup), metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        assertEquals(2, rows.count)
+        val target = rows.getItemAtPosition(0) as GameEntry
+        val other = if (target.id == usa.id) backup else usa
+
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        val menu = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(5, menu.listView.count)
+        assertEquals("Journal", menu.listView.adapter.getItem(4).toString())
+        menu.listView.performItemClick(null, 4, 4)
+        val journalDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        journalDialog.findViewById<EditText>(android.R.id.edit).setText("disque rayé, garder la copie")
+        journalDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertEquals("disque rayé, garder la copie", GameJournal(activity).note(target.id))
+        assertEquals("", GameJournal(activity).note(other.id))
+        // Save, reopen, then clear: the neighbouring identical title is never touched.
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+        val reopened = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(
+            "disque rayé, garder la copie",
+            reopened.findViewById<EditText>(android.R.id.edit).text.toString(),
+        )
+        reopened.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("disque rayé, garder la copie", GameJournal(activity).note(target.id))
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+        val clearing = ShadowDialog.getLatestDialog() as AlertDialog
+        clearing.findViewById<EditText>(android.R.id.edit).setText("")
+        clearing.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(GameJournal(activity).hasNote(target.id))
+        assertEquals("", GameJournal(activity).note(other.id))
+        dialog.dismiss()
+    }
+
+    @Test
+    fun journalDialogIsDismissedWithTheBrowser() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val dialog = LibraryBrowser(activity, games, metadata, {}, Dispatchers.Main.immediate)
+        dialog.show()
+        val rows = dialog.findViewById<ListView>(android.R.id.list)
+        rows.onItemLongClickListener!!.onItemLongClick(rows, null, 0, 0)
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 4, 4)
+        val journalDialog = ShadowDialog.getLatestDialog()
+        assertTrue(journalDialog.isShowing)
+        dialog.dismiss()
+        assertFalse(journalDialog.isShowing)
     }
 }

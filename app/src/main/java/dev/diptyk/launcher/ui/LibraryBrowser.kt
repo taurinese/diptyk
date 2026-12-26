@@ -52,6 +52,7 @@ class LibraryBrowser internal constructor(
     var onMetadataChanged: (String) -> Unit = {}
     private val overrides = dev.diptyk.launcher.library.GameMetadataStore(context)
     private var editor: GameMetadataEditorDialog? = null
+    private var journalDialog: GameJournalDialog? = null
     private val progress = GameProgressStore(context)
     private val editionPrefs = EditionPreferenceStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -189,11 +190,25 @@ class LibraryBrowser internal constructor(
         refresh()
     }
 
+    override fun dismiss() {
+        closeDialogs()
+        super.dismiss()
+    }
+
     override fun onStop() {
-        editor?.dismiss()
-        menu?.dismiss()
+        closeDialogs()
         scope.cancel()
         super.onStop()
+    }
+
+    /** Dismisses every nested dialog so none outlives the browser. */
+    private fun closeDialogs() {
+        editor?.dismiss()
+        editor = null
+        journalDialog?.dismiss()
+        journalDialog = null
+        menu?.dismiss()
+        menu = null
     }
 
     private fun refresh(keep: GameEntry? = null) {
@@ -252,6 +267,9 @@ class LibraryBrowser internal constructor(
             tr("Modifier la fiche", "Edit game details"),
         )
         if (hasEditions) actions += tr("Éditions régionales", "Regional editions")
+        // Appended last so every existing action keeps its index, with or without editions.
+        val journalIndex = actions.size
+        actions += tr("Journal", "Journal")
         options(game.title, actions) { selected ->
             when (selected) {
                 0 -> { metadata.toggleFavorite(game.id); refresh(game) }
@@ -271,9 +289,22 @@ class LibraryBrowser internal constructor(
                         dismiss()
                     })
                 }
+                journalIndex -> journal(game)
                 4 -> if (hasEditions) editions(game)
             }
         }
+    }
+
+    /** Private device-local journal: last launch, estimated playtime, bounded note. */
+    private fun journal(game: GameEntry) {
+        journalDialog = GameJournalDialog(
+            context,
+            game.id,
+            game.title,
+            GameJournal(context),
+            GameJournalStats.from(metadata, game.id),
+        )
+        journalDialog?.show()
     }
 
     /** Show related regional editions; tap one to set it as the persistent preferred edition. */
