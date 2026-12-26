@@ -18,6 +18,7 @@ Android handheld frontends (ES-DE, Daijishō) treat dual-screen clamshells like 
 - **FR-007**: Selecting the TV/Console zone shows a minimalist system switcher on the bottom screen that updates the active console and filters the 3D shelf.
 - **FR-008**: Explicit activation in the Laptop zone starts an on-demand local HTTP **Wi-Fi Drop** server (port `8080`, stops automatically on exit) using a temporary pairing code and accepting drag-and-drop uploads from a PC browser, streaming files to disk, and auto-sorting them into `/sdcard/ROMs/<system>/` or `/sdcard/BIOS/` by extension.
 - **FR-009**: Laptop zone provides 1-tap shortcuts to launch **Moonlight** (PC streaming) and **Obtainium** (emulator updates). Export and validate local settings and library metadata without ROMs, BIOS or credentials. Require a migration rehearsal and an approved signing key before release.
+- **FR-010**: Keep private game notes, guides, maps and play statistics accessible offline. Offer optional in-game use of the second display without taking the display needed by a dual-screen game.
 
 ## Success Criteria
 - **SC-001**: Cold launch to interactive dual-screen render on AYN Thor in < 2.5 s.
