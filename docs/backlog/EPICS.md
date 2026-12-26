@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | **E1 — Dual-Screen Walking Skeleton** | `v0.1.0` | 2/2 | Done |
 | **E10 — 3D Shelf Polish, Console Prompts & Auto Wi-Fi Drop** | `v0.3.2` | 3/3 | Done |
-| **E11 — Reliable library and transfers** | `v0.4.0` | 9/9 | Done |
+| **E11 — Reliable library and transfers** | `v0.4.0` | 10/10 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 5/5 | Done |
 | **E14 — Daily use** | `v0.7.0` | 10/10 | Done |
@@ -52,6 +52,7 @@
 | [E11-07 — Review and clear recent Wi-Fi Drop imports from the laptop](./tickets/E11-07-history.md) | `P0` | `M` | **Done** | — | ##96 |
 | [E11-08 — Show live Wi-Fi Drop progress on the laptop](./tickets/E11-08-progress.md) | `P0` | `M` | **Done** | — | ##97 |
 | [E11-09 — Resume interrupted large file uploads in the paired browser session](./tickets/E11-09-resume.md) | `P0` | `M` | **Done** | — | ##99 |
+| [E11-10 — Resolve abandoned, busy and already completed Wi-Fi transfers](./tickets/E11-10-resume-lifecycle.md) | `P0` | `M` | **Done** | E11-09 | ##103 |
 
 ## E12 — Scalable shelf and index
 

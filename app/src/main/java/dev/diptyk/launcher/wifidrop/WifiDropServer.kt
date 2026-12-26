@@ -67,6 +67,7 @@ class WifiDropServer(
     private val port: Int = DEFAULT_PORT,
     private val storageRoot: File = File("/sdcard"),
     private val onBatchReceived: (List<File>) -> Unit = {},
+    private val clock: () -> Long = System::nanoTime,
     private val onFileReceived: (File, SystemId?) -> Unit = { _, _ -> },
 ) {
     @Volatile var sessionCode = ""
@@ -82,7 +83,7 @@ class WifiDropServer(
         currentProgress.value = value?.takeIf { activeUploads[input] == it } ?: activeUploads.values.lastOrNull()
     }
 
-    private var resumes = ResumableImports()
+    private var resumes = ResumableImports(clock)
     private val pendingFiles = mutableListOf<File>()
     private val clients = mutableSetOf<Socket>()
     private var failures = 0
@@ -113,7 +114,7 @@ class WifiDropServer(
             Thread(runnable, "diptyk-wifidrop-worker").apply { isDaemon = true }
         }
         workerPool = pool
-        resumes = ResumableImports()
+        resumes = ResumableImports(clock)
         running.set(true)
         _events.tryEmit(TransferEvent.ServerStarted(socket.localPort))
 
@@ -259,8 +260,8 @@ class WifiDropServer(
         }
         val id = query["id"]?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: throw IOException()
         if (query["cancel"] == "1" && length == 0L) {
-            session.cancel(id)
-            return respond(200, """{"cancelled":true}""")
+            val reply = session.cancel(id)
+            return respond(reply.status, reply.body)
         }
         val name = query["name"]?.takeIf { it.isNotBlank() && it == RomExtensionRouter.sanitizeFilename(it) }
             ?: throw IOException()
@@ -708,7 +709,7 @@ class WifiDropServer(
                 <p>Glisse tes jeux, BIOS, ZIP et jaquettes. Pour une jaquette, utilise le nom exact du jeu avec .png, .jpg ou .webp (4 Mio max).</p>
                 <label class="dropzone" id="dropzone" for="file">
                   <strong>Glisse tes fichiers ici ou clique pour choisir un lot</strong>
-                  <span>Reprise des jeux hors ZIP dès 8 Mio · garde cet onglet et la session ouverts</span>
+                  <span>Reprise des jeux hors ZIP dès 8 Mio · garde cet onglet et la session ouverts, une reprise en pause expire après 30 min</span>
                 </label>
                 <input id="file" type="file" multiple>
                 <input id="folder" type="file" webkitdirectory multiple>
@@ -722,6 +723,7 @@ class WifiDropServer(
               </div>
               <script>
                 const systems = __SYSTEMS__;
+                const NETWORK_TIMEOUT_MS = 10000;
                 const dropzone = document.getElementById('dropzone');
                 const input = document.getElementById('file');
                 const folderInput = document.getElementById('folder');
@@ -735,6 +737,7 @@ class WifiDropServer(
                 if (location.hash) history.replaceState(null, '', location.pathname);
                 let files = [];
                 let activeXhr = null;
+                let activeSt = null;
                 let cancelled = false;
                 let sending = false;
 
@@ -799,7 +802,7 @@ class WifiDropServer(
 
                 function addFiles(list) {
                   if (sending || activeXhr) return;
-                  files.forEach(discard);
+                  files.forEach(function (file) { cancelUpload(file); });
                   // A cover is matched only after its companion game is published.
                   const artwork = file => /[.](png|jpe?g|webp)$/i.test(file.name);
                   files = Array.from(list).sort((a, b) => Number(artwork(a)) - Number(artwork(b)));
@@ -855,18 +858,73 @@ class WifiDropServer(
 
                 const partials = new Map();
 
-                function discard(file) {
+                // The server answers complete, cancelled or expired; a lost network answers nothing.
+                const cancelling = new Map();
+
+                async function cancelUpload(file) {
                   const id = partials.get(file);
-                  if (!id) return;
-                  partials.delete(file);
-                  fetch('/resume?id=' + id + '&cancel=1', {
-                    method: 'POST', headers: { 'X-Diptyk-Code': code.value }
-                  }).catch(function () {});
+                  if (!id) return { cancelled: true };
+                  const inFlight = cancelling.get(file);
+                  if (inFlight) return inFlight;
+                  const attempt = (async function () {
+                    try {
+                      let payload = null;
+                      try {
+                        const response = await fetch('/resume?id=' + id + '&cancel=1', {
+                          method: 'POST', headers: { 'X-Diptyk-Code': code.value },
+                          signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS)
+                        });
+                        payload = parseJson(await response.text());
+                      } catch (_) { return null; }
+                      if (payload.complete === true || payload.cancelled === true || payload.error === 'expired') {
+                        partials.delete(file);
+                      }
+                      return payload;
+                    } finally { cancelling.delete(file); }
+                  })();
+                  cancelling.set(file, attempt);
+                  return attempt;
+                }
+
+                function concludeCancel(job, st, picks, resolve) {
+                  cancelUpload(job.file).then(function (result) {
+                    picks.innerHTML = '';
+                    if (result && result.complete === true) {
+                      activeSt = null;
+                      st.dataset.done = '1';
+                      st.className = 'st ok';
+                      st.textContent = 'OK';
+                      // Never leave a stale cancelled summary standing once the truth arrives.
+                      if (!sending) summaryEl.textContent = 'Transfert terminé entre-temps · relance l’analyse sur la Thor.';
+                      if (resolve) resolve('ok');
+                    } else if (result && result.cancelled === true) {
+                      activeSt = null;
+                      st.className = 'st err';
+                      st.textContent = 'Annulé';
+                      if (resolve) resolve('cancelled');
+                    } else if (result && result.error === 'expired') {
+                      activeSt = null;
+                      st.className = 'st err';
+                      st.textContent = 'Aucun transfert à annuler';
+                      if (resolve) resolve('expired');
+                    } else {
+                      activeSt = null;
+                      st.className = 'st err';
+                      st.textContent = 'État du transfert inconnu · réessaie';
+                      addChoice(picks, 'Reprendre', function () { retry(job); });
+                      addChoice(picks, 'Annuler', function () { concludeCancel(job, st, picks, resolve); });
+                      // The send loop must always settle, even when the server never answered.
+                      if (resolve) resolve('unknown');
+                    }
+                  });
                 }
 
                 async function finishBatch() {
                   try {
-                    const response = await fetch('/finish', { method: 'POST', headers: { 'X-Diptyk-Code': code.value } });
+                    const response = await fetch('/finish', {
+                      method: 'POST', headers: { 'X-Diptyk-Code': code.value },
+                      signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS)
+                    });
                     return response.ok;
                   } catch (_) { return false; }
                 }
@@ -878,8 +936,10 @@ class WifiDropServer(
                   cancelled = false;
                   try {
                     // A previous response may have been lost after the server queued the completed file.
-                    if (await uploadOne(job) === 'ok' && !await finishBatch()) {
-                      summaryEl.textContent = 'Relance l’analyse sur la Thor.';
+                    if (await uploadOne(job) === 'ok') {
+                      summaryEl.textContent = (await finishBatch())
+                        ? 'Transfert terminé.'
+                        : 'Transfert terminé · relance l’analyse sur la Thor.';
                     }
                   }
                   finally { sendBtn.disabled = false; cancelBtn.disabled = true; }
@@ -900,21 +960,20 @@ class WifiDropServer(
                   const idx = job.index;
                   const st = document.getElementById('st-' + idx);
                   const picks = document.getElementById('picks-' + idx);
+                  activeSt = st;
                   picks.innerHTML = '';
                   st.dataset.done = '';
+                  st.dataset.started = '1';
                   st.className = 'st';
                   st.textContent = 'Vérification…';
                   return new Promise(function (resolve) {
                     function interrupted(message) {
+                      activeSt = null;
                       activeXhr = null;
                       st.textContent = message;
                       st.className = 'st err';
                       addChoice(picks, 'Reprendre', function () { retry(job); });
-                      addChoice(picks, 'Annuler', function () {
-                        discard(file);
-                        picks.innerHTML = '';
-                        st.textContent = 'Annulé';
-                      });
+                      addChoice(picks, 'Annuler', function () { concludeCancel(job, st, picks, null); });
                       resolve('rejected');
                     }
                     function request(offset) {
@@ -933,14 +992,13 @@ class WifiDropServer(
                       xhr.onerror = function () { interrupted('Connexion interrompue'); };
                       xhr.onabort = function () {
                         activeXhr = null;
-                        discard(file);
-                        st.textContent = 'Annulé';
-                        resolve('cancelled');
+                        concludeCancel(job, st, picks, resolve);
                       };
                       xhr.onload = function () {
                         activeXhr = null;
                         const payload = parseJson(xhr.responseText);
                         if (xhr.status === 200 && payload.complete === true) {
+                          activeSt = null;
                           partials.delete(file);
                           st.dataset.done = '1';
                           st.className = 'st ok';
@@ -951,15 +1009,23 @@ class WifiDropServer(
                           request(payload.offset);
                         } else if (xhr.status === 409 &&
                                    ['ambiguous', 'invalid_target', 'duplicate'].includes(payload.error)) {
+                          activeSt = null;
                           partials.delete(file);
                           resolve(handleConflict(job, idx, st, picks, payload));
+                        } else if (xhr.status === 409 && payload.error === 'busy') {
+                          interrupted('Transfert déjà en cours · réessaie dans un instant');
+                        } else if (xhr.status === 409 && payload.error === 'limit') {
+                          interrupted((payload.limit || 4) + ' transferts déjà en attente · annule un transfert suspendu ou réessaie dans ' +
+                            (payload.idleMinutes || 30) + ' min');
+                        } else if (xhr.status === 409 && payload.error === 'expired') {
+                          interrupted('Reprise expirée · le transfert reprendra du début');
                         } else if (xhr.status === 415) {
+                          activeSt = null;
                           partials.delete(file);
                           st.textContent = 'Format incompatible';
                           resolve('rejected');
                         } else {
-                          interrupted(xhr.status === 403 ? 'Vérifie le code' :
-                            (payload.error === 'limit' ? 'Quatre transferts en attente' : 'Transfert suspendu'));
+                          interrupted(xhr.status === 403 ? 'Vérifie le code' : 'Transfert suspendu');
                         }
                       };
                       xhr.open('POST', '/resume?' + params);
@@ -980,9 +1046,11 @@ class WifiDropServer(
                     const idx = job.index;
                     const st = document.getElementById('st-' + idx);
                     const picks = document.getElementById('picks-' + idx);
+                    activeSt = st;
                     picks.innerHTML = '';
                     st.className = 'st';
                     st.dataset.done = '';
+                    st.dataset.started = '1';
                     const params = new URLSearchParams();
                     if (sending) params.set('batch', '1');
                     if (target) params.set('target', target);
@@ -1002,6 +1070,7 @@ class WifiDropServer(
                     };
                     xhr.onload = function () {
                       activeXhr = null;
+                      activeSt = null;
                       st.dataset.done = '1';
                       const payload = parseJson(xhr.responseText);
                       if (xhr.status === 200) {
@@ -1036,12 +1105,14 @@ class WifiDropServer(
                     };
                     xhr.onerror = function () {
                       activeXhr = null;
+                      activeSt = null;
                       st.className = 'st err';
                       st.textContent = 'Erreur réseau';
                       resolve('rejected');
                     };
                     xhr.onabort = function () {
                       activeXhr = null;
+                      activeSt = null;
                       st.className = 'st err';
                       st.textContent = 'Annulé';
                       resolve('cancelled');
@@ -1059,10 +1130,12 @@ class WifiDropServer(
                   if (xhr) { try { xhr.abort(); } catch (_) {} }
                   cancelBtn.disabled = true;
                   sendBtn.disabled = false;
-                  summaryEl.textContent = 'Transfert annulé.';
+                  // Neutral until the cancellation is confirmed: the outcome is not known yet.
+                  summaryEl.textContent = 'Annulation en cours…';
+                  // Only untouched queue rows; failed or interrupted rows keep their own state.
                   files.forEach(function (_, index) {
                     const st = document.getElementById('st-' + index);
-                    if (st && st.dataset.done !== '1') {
+                    if (st && st !== activeSt && st.dataset.done !== '1' && st.dataset.started !== '1') {
                       st.className = 'st err';
                       st.textContent = 'Annulé';
                     }
@@ -1077,20 +1150,33 @@ class WifiDropServer(
                   sendBtn.disabled = true;
                   cancelBtn.disabled = false;
                   let ok = 0;
+                  let cancelledCount = 0;
+                  let unknown = 0;
+                  let processed = 0;
                   for (let index = 0; index < files.length; index++) {
                     if (cancelled) break;
                     const state = document.getElementById('st-' + index);
-                    if (state.dataset.done === '1' && state.classList.contains('ok')) { ok++; continue; }
+                    if (state.dataset.done === '1' && state.classList.contains('ok')) { ok++; processed++; continue; }
                     summaryEl.textContent = 'Envoi ' + (index + 1) + ' / ' + files.length + '…';
-                    if (await uploadOne({ file: files[index], index: index }) === 'ok') ok++;
+                    processed++;
+                    const outcome = await uploadOne({ file: files[index], index: index });
+                    if (outcome === 'ok') ok++;
+                    else if (outcome === 'cancelled') cancelledCount++;
+                    else if (outcome === 'unknown' || outcome === 'expired') unknown++;
                   }
                   const refreshed = await finishBatch();
                   sending = false;
                   cancelBtn.disabled = true;
                   sendBtn.disabled = false;
-                  summaryEl.textContent = cancelled
-                    ? 'Annulé · ' + ok + ' / ' + files.length + ' transféré(s).'
-                    : 'Terminé : ' + ok + ' / ' + files.length + ' transféré(s).';
+                  const stopped = files.length - processed;
+                  if (unknown > 0) {
+                    summaryEl.textContent = 'État inconnu pour ' + unknown + ' fichier(s) · ' +
+                      ok + ' / ' + files.length + ' confirmé(s).';
+                  } else if (cancelledCount > 0 || stopped > 0) {
+                    summaryEl.textContent = 'Annulé · ' + ok + ' / ' + files.length + ' transféré(s).';
+                  } else {
+                    summaryEl.textContent = 'Terminé : ' + ok + ' / ' + files.length + ' transféré(s).';
+                  }
                   if (!refreshed) summaryEl.textContent += ' Relance l’analyse sur la Thor.';
                 };
               </script>
