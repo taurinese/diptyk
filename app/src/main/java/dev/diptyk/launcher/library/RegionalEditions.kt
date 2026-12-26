@@ -2,6 +2,16 @@ package dev.diptyk.launcher.library
 
 import java.text.Normalizer
 
+/** Lowercase, strip combining marks, collapse whitespace, trim. Shared with settings backups. */
+internal fun foldEditionText(value: String): String =
+    Normalizer.normalize(value.lowercase(), Normalizer.Form.NFD)
+        .replace(COMBINING_MARKS, "")
+        .replace(WHITESPACE_RUN, " ")
+        .trim()
+
+private val COMBINING_MARKS = Regex("\\p{M}+")
+private val WHITESPACE_RUN = Regex("\\s+")
+
 /** One regional edition of a game: the entry plus its human-readable region label. */
 data class EditionMember(val game: GameEntry, val regionLabel: String)
 
@@ -44,7 +54,7 @@ class RegionalEditionIndex(games: List<GameEntry>) {
             if (stem.regionLabels.isEmpty()) null else game to stem
         }
         val byKey = parsed.groupBy { (game, stem) ->
-            "${game.systemId.folderName}|${fold(stem.baseTitle)}|${encodeTags(stem.nonRegionTags)}"
+            "${game.systemId.folderName}|${foldEditionText(stem.baseTitle)}|${encodeTags(stem.nonRegionTags)}"
         }
         groups = byKey.filter { it.value.size > 1 }.values.mapNotNull { members ->
             // Reject ambiguous sets: any region token appearing in 2+ members.
@@ -57,7 +67,7 @@ class RegionalEditionIndex(games: List<GameEntry>) {
             val sorted = members.sortedWith(compareBy({ it.second.regionLabels.joinToString(",") }, { it.first.id }))
             val first = sorted.first()
             val group = EditionGroup(
-                key = "${first.first.systemId.folderName}|${fold(first.second.baseTitle)}|${encodeTags(first.second.nonRegionTags)}",
+                key = "${first.first.systemId.folderName}|${foldEditionText(first.second.baseTitle)}|${encodeTags(first.second.nonRegionTags)}",
                 systemId = first.first.systemId,
                 baseTitle = first.second.baseTitle,
                 members = sorted.map { (game, stem) ->
@@ -101,14 +111,14 @@ class RegionalEditionIndex(games: List<GameEntry>) {
             val parts = inner.split(",").map { it.trim() }
             // Reject tags with empty comma-separated parts: `(USA,)`, `(,USA)`, `(A,,B)`.
             if (parts.any { it.isEmpty() }) {
-                nonRegionTags += fold(inner)
+                nonRegionTags += foldEditionText(inner)
                 continue
             }
-            val labels = parts.mapNotNull { REGION_TOKENS[fold(it)] }
+            val labels = parts.mapNotNull { REGION_TOKENS[foldEditionText(it)] }
             if (labels.size == parts.size) {
                 regionLabels += labels
             } else {
-                nonRegionTags += fold(inner)
+                nonRegionTags += foldEditionText(inner)
             }
         }
         return ParsedStem(baseTitle, regionLabels, nonRegionTags)
@@ -117,15 +127,6 @@ class RegionalEditionIndex(games: List<GameEntry>) {
     private companion object {
         // Only balanced pairs: `(...)` with no nested parens, `[...]` with no nested brackets.
         val TAG_REGEX = Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])""")
-        val MARKS = Regex("\\p{M}+")
-        val WHITESPACE = Regex("\\s+")
-
-        fun fold(value: String): String =
-            Normalizer.normalize(value.lowercase(), Normalizer.Form.NFD)
-                .replace(MARKS, "")
-                .replace(WHITESPACE, " ")
-                .trim()
-
         /**
          * Collision-free encoding of non-region tags. Length-prefixing ensures
          * `["a,b"]` (one tag) never conflates with `["a", "b"]` (two tags).

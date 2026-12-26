@@ -26,6 +26,8 @@ class EditionPreferenceStore(
 
     companion object {
         const val DEFAULT_PREFS_NAME = "diptyk_edition_prefs"
-        private const val KEY_PREFIX = "edition:"
+
+        /** SharedPreferences key prefix; settings backups allowlist this shape and nothing else. */
+        const val KEY_PREFIX = "edition:"
     }
 }

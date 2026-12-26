@@ -6,11 +6,13 @@ import dev.diptyk.launcher.launch.LaunchTarget
 import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.SystemRegistry
 import dev.diptyk.launcher.library.GameMetadataStore
+import dev.diptyk.launcher.library.foldEditionText
 import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.state.ConsolePreferences
 import dev.diptyk.launcher.state.ShelfStateStore
 import dev.diptyk.launcher.state.LauncherSettings
 import dev.diptyk.launcher.state.LibraryMetadataStore
+import dev.diptyk.launcher.state.EditionPreferenceStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -45,6 +47,17 @@ data class ImportSummary(
  * - `diptyk_shelf_state`: filter and selected ID per console
  * - `diptyk_library_metadata`: `favorites`, `last_played:<gameId>`, `playtime_ms:<gameId>`
  * - `diptyk_game_progress`: `status:<gameId>`, `collection:<name>`
+ * - `diptyk_edition_prefs`: `edition:<systemFolder>|<folded base title>|<length-prefixed tags>`
+ *
+ * Edition preferences are validated against the exact key shape [dev.diptyk.launcher.library.RegionalEditionIndex]
+ * produces rather than a bare `edition:` prefix: a canonical system folder, an accent-folded lowercase title,
+ * and a trailing section decoding as `<length>:<folded tag>` pairs. The value must be
+ * `<canonical folder>:<id>` with a non-blank relative id; the scanner's `system:@/absolute/path` collision ids are
+ * device-local. Portable choices are reconciled on restore (an explicit empty section clears them), while a
+ * device-local choice is never exported, never accepted on import and never removed by a restore that omits it.
+ * Tradeoffs: a restored choice is not resolved against the library, so it may name a ROM that is currently
+ * absent, and export filters local entries whose key or value no longer matches the shape rather than emitting a
+ * document the importer would reject.
  *
  * Explicitly excluded (non-portable / device-local / sensitive):
  * - `library_roots` (`paths` are device/SD-card specific filesystem paths; `guided` is per-device
@@ -67,7 +80,7 @@ class SettingsBackup internal constructor(
             val storeJson = JSONObject()
             for ((key, rawValue) in prefs.all.entries.sortedBy { it.key }) {
                 val kind = spec.kindForKey(key) ?: continue
-                val serialized = serializeLocalValue(kind, rawValue) ?: continue
+                val serialized = serializeLocalValue(kind, key, rawValue) ?: continue
                 storeJson.put(key, serialized)
             }
             if (storeName !in OPTIONAL_STORES || storeJson.length() != 0) {
@@ -93,9 +106,13 @@ class SettingsBackup internal constructor(
             val prefs = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
             val editor = prefs.edit()
 
-            // Remove stale allowlisted keys while preserving non-allowlisted keys in the same store.
-            for (existingKey in prefs.all.keys) {
-                if (spec.kindForKey(existingKey) != null && existingKey !in entries) {
+            // One snapshot for the whole store: getAll() copies the map, so re-reading per key is quadratic.
+            // Remove stale allowlisted keys while preserving non-allowlisted and device-local keys.
+            for ((existingKey, existingValue) in prefs.all) {
+                if (spec.kindForKey(existingKey) != null &&
+                    existingKey !in entries &&
+                    !spec.preservesLocalValue(existingKey, existingValue)
+                ) {
                     editor.remove(existingKey)
                 }
             }
@@ -228,13 +245,19 @@ class SettingsBackup internal constructor(
             PrefValue.Bool(raw)
         }
 
-        ValueKind.YEAR -> PrefValue.Year(serializeLocalValue(kind, raw) as? Int
+        ValueKind.YEAR -> PrefValue.Year(serializeLocalValue(kind, key, raw) as? Int
             ?: throw SettingsBackupException("Invalid year for $storeName.$key"))
 
         ValueKind.LANGUAGE, ValueKind.TEXT, ValueKind.DESCRIPTION,
         ValueKind.GAME_ID, ValueKind.OVERRIDE, ValueKind.FILTER -> {
-            val value = serializeLocalValue(kind, raw) as? String
+            val value = serializeLocalValue(kind, key, raw) as? String
                 ?: throw SettingsBackupException("Invalid preference for $storeName.$key")
+            PrefValue.Str(value)
+        }
+
+        ValueKind.EDITION_GAME_ID -> {
+            val value = serializeLocalValue(kind, key, raw) as? String
+                ?: throw SettingsBackupException("Invalid preferred edition for $storeName.$key")
             PrefValue.Str(value)
         }
 
@@ -283,7 +306,7 @@ class SettingsBackup internal constructor(
         }
     }
 
-    private fun serializeLocalValue(kind: ValueKind, raw: Any?): Any? = when (kind) {
+    private fun serializeLocalValue(kind: ValueKind, key: String, raw: Any?): Any? = when (kind) {
         ValueKind.YEAR -> (raw as? Int)?.takeIf { it in 1..9999 }
         ValueKind.LANGUAGE -> (raw as? String)?.takeIf { it == "" || it == "fr" || it == "en" }
         ValueKind.TEXT, ValueKind.DESCRIPTION -> (raw as? String)?.takeIf { value ->
@@ -307,6 +330,16 @@ class SettingsBackup internal constructor(
 
         ValueKind.GAME_STATUS -> (raw as? String)?.takeIf { it in ALLOWED_GAME_STATUSES }
 
+        ValueKind.EDITION_GAME_ID -> {
+            val system = key.takeIf { it.startsWith(EDITION_KEY_PREFIX) }
+                ?.removePrefix(EDITION_KEY_PREFIX)
+                ?.substringBefore('|')
+                ?.let(SystemRegistry::byFolderName)
+            (raw as? String)?.takeIf(::isValidGameId)?.takeIf { id ->
+                system != null && isPortableEditionId(system.id.folderName, id)
+            }
+        }
+
         ValueKind.GAME_ID_SET -> {
             (raw as? Set<*>)?.let { set ->
                 val validItems = set.mapNotNull { (it as? String)?.takeIf(::isValidGameId) }
@@ -325,6 +358,7 @@ class SettingsBackup internal constructor(
         NON_NEGATIVE_LONG,
         GAME_STATUS,
         GAME_ID,
+        EDITION_GAME_ID,
         GAME_ID_SET,
     }
 
@@ -343,6 +377,12 @@ class SettingsBackup internal constructor(
 
     private fun interface StoreSpec {
         fun kindForKey(key: String): ValueKind?
+
+        /**
+         * True when the stored value is device-local and must survive a restore that omits its key.
+         * Only device-local data opts in; every other allowlisted key is reconciled normally.
+         */
+        fun preservesLocalValue(key: String, existingValue: Any?): Boolean = false
     }
 
     companion object {
@@ -355,6 +395,7 @@ class SettingsBackup internal constructor(
         const val MAX_STRING_LENGTH = 512
         const val MAX_KEY_LENGTH = MAX_STRING_LENGTH + 32
         const val MAX_COLLECTION_NAME_LENGTH = 128
+        const val MAX_EDITION_TAG_DIGITS = 4
 
         private const val MAX_TIMESTAMP_LENGTH = 64
 
@@ -377,6 +418,10 @@ class SettingsBackup internal constructor(
         private const val PREFIX_PLAYTIME_MS = "playtime_ms:"
         private const val PREFIX_STATUS = "status:"
         private const val PREFIX_COLLECTION = "collection:"
+        private const val EDITION_KEY_PREFIX = EditionPreferenceStore.KEY_PREFIX
+
+        /** Scanner collision ids are `system:@/absolute/path`: device-local, never portable. */
+        private const val DEVICE_PATH_ID_MARKER = "@/"
 
         private val CONSOLE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
 
@@ -403,9 +448,92 @@ class SettingsBackup internal constructor(
                 value.length <= MAX_COLLECTION_NAME_LENGTH &&
                 !hasControlChar(value)
 
+        private fun isFoldedEditionText(value: String): Boolean =
+            value.isNotEmpty() &&
+                value.length <= MAX_STRING_LENGTH &&
+                !hasControlChar(value) &&
+                value == foldEditionText(value)
+
+        /**
+         * Decodes the trailing non-region tag section: every tag is `<digits>:<folded tag>` and the
+         * declared length must consume exactly that many characters, with no leading zero padding.
+         * Empty means "no extra tags".
+         */
+        private fun isEditionTagEncoding(value: String): Boolean {
+            var index = 0
+            while (index < value.length) {
+                val colon = value.indexOf(':', index)
+                if (colon <= index || colon - index > MAX_EDITION_TAG_DIGITS) return false
+                val digits = value.substring(index, colon)
+                if (digits.any { it !in '0'..'9' }) return false
+                if (digits.length > 1 && digits[0] == '0') return false
+                val length = digits.toInt()
+                val tagStart = colon + 1
+                val tagEnd = tagStart + length
+                if (length == 0 || tagEnd > value.length) return false
+                if (!isFoldedEditionText(value.substring(tagStart, tagEnd))) return false
+                index = tagEnd
+            }
+            return true
+        }
+
+        /**
+         * Accepts only `<systemFolder>|<folded base title>|<length-prefixed folded tags>`, the key
+         * `RegionalEditionIndex` builds. The folder must be the canonical name, and the key must stay
+         * within [MAX_KEY_LENGTH] so export cannot produce a payload restore would reject. The tag
+         * section is self-delimiting, so a title that itself contains `|` still decodes through the
+         * split whose remainder parses as tag encoding.
+         */
+        private fun isEditionPreferenceKey(key: String): Boolean {
+            if (key.length > MAX_KEY_LENGTH) return false
+            if (!key.startsWith(EDITION_KEY_PREFIX)) return false
+            val groupKey = key.removePrefix(EDITION_KEY_PREFIX)
+            val folderEnd = groupKey.indexOf('|')
+            if (folderEnd <= 0) return false
+            val folder = groupKey.substring(0, folderEnd)
+            // SystemRegistry looks folders up case-insensitively; ids and keys use the canonical name.
+            val system = SystemRegistry.byFolderName(folder) ?: return false
+            if (system.id.folderName != folder) return false
+            val body = groupKey.substring(folderEnd + 1)
+            var split = body.indexOf('|')
+            while (split >= 0) {
+                val tail = split + 1
+                if (tail == body.length || body[tail] in '0'..'9') {
+                    if (isFoldedEditionText(body.substring(0, split)) &&
+                        isEditionTagEncoding(body.substring(tail))
+                    ) {
+                        return true
+                    }
+                }
+                split = body.indexOf('|', tail)
+            }
+            return false
+        }
+
+        /**
+         * A portable choice is `<canonical folder>:<non-blank id>`. `system:@/absolute/path` ids exist
+         * only on this device, so they stay local: excluded from export, rejected on import, and never
+         * reconciled away by a restore that omits them.
+         */
+        private fun isPortableEditionId(folder: String, value: String): Boolean {
+            val prefix = "$folder:"
+            if (!value.startsWith(prefix)) return false
+            val id = value.removePrefix(prefix)
+            return id.isNotBlank() && !id.startsWith(DEVICE_PATH_ID_MARKER)
+        }
+
+        private fun isDeviceLocalEditionPreference(key: String, value: Any?): Boolean {
+            if (!key.startsWith(EDITION_KEY_PREFIX)) return false
+            val folder = key.removePrefix(EDITION_KEY_PREFIX).substringBefore('|')
+            val id = (value as? String) ?: return false
+            val prefix = "$folder:"
+            return id.startsWith(prefix) && id.removePrefix(prefix).startsWith(DEVICE_PATH_ID_MARKER)
+        }
+
         private val OPTIONAL_STORES = setOf(
             LaunchOverrideStore.DEFAULT_PREFS_NAME, ShelfStateStore.DEFAULT_PREFS_NAME,
             GameMetadataStore.DEFAULT_PREFS_NAME, "launcher_language",
+            EditionPreferenceStore.DEFAULT_PREFS_NAME,
         )
 
         private val ALLOWLIST: Map<String, StoreSpec> = linkedMapOf(
@@ -466,6 +594,13 @@ class SettingsBackup internal constructor(
                         isValidCollectionName(key.removePrefix(PREFIX_COLLECTION)) -> ValueKind.GAME_ID_SET
                     else -> null
                 }
+            },
+            EditionPreferenceStore.DEFAULT_PREFS_NAME to object : StoreSpec {
+                override fun kindForKey(key: String): ValueKind? =
+                    if (isEditionPreferenceKey(key)) ValueKind.EDITION_GAME_ID else null
+
+                override fun preservesLocalValue(key: String, existingValue: Any?): Boolean =
+                    isDeviceLocalEditionPreference(key, existingValue)
             },
         )
     }

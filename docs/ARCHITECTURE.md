@@ -24,9 +24,9 @@
 - No abstraction layers without ≥ 2 concrete callers.
 
 ## User data and artwork
-Game IDs link metadata, favorites, progress, sessions and per-console selection. Local image overrides take precedence over cached Libretro covers. Missing art uses a generated fallback. A download is capped at 4 MiB. Local artwork paths stay on the device.
+Game IDs link metadata, favorites, progress, sessions, per-console selection and the preferred regional edition. Local image overrides take precedence over cached Libretro covers. Missing art uses a generated fallback. A download is capped at 4 MiB. Local artwork paths stay on the device.
 
-The Android document picker exports a versioned JSON allowlist. Restore validates the document before writing each preferences file in sequence. The writes are not a cross-file transaction. Keep a separate copy before restoring. See [release preparation](RELEASE.md).
+The Android document picker exports a versioned JSON allowlist. Edition preferences travel as group-key → game-id pairs under the exact key shape the library builds, so a restored choice is never resolved against ROMs that are currently absent. Choices whose id embeds a device path stay local: they are neither exported nor imported, and a restore that omits them does not remove them, while an explicit empty section clears every portable choice. Restore validates the document before writing each preferences file in sequence. The writes are not a cross-file transaction. Keep a separate copy before restoring. See [release preparation](RELEASE.md).
 
 ## Import durability and tests
 Each file is staged on its destination volume. A complete multipart trailer or the ZIP entry size and CRC must validate before publication. Atomic replacement is opt-in for individual files. ZIP imports keep the first successful copy and skip collisions. Transactions are per file, so an error in a later entry can leave earlier imports available.
