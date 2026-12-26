@@ -20,6 +20,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import dev.diptyk.launcher.companion.AndroidCompanionEnvironment
+import dev.diptyk.launcher.companion.CompanionEnvironment
+import dev.diptyk.launcher.companion.CompanionLauncher
+import dev.diptyk.launcher.companion.CompanionOptIn
+import dev.diptyk.launcher.companion.CompanionPolicy.COMPANION_DISPLAY_ID
+import dev.diptyk.launcher.companion.CompanionRequest
 import dev.diptyk.launcher.launch.EmulatorLauncher
 import dev.diptyk.launcher.library.CoverCache
 import dev.diptyk.launcher.library.CoverFetcher
@@ -37,6 +43,7 @@ import dev.diptyk.launcher.state.StudioZone
 import dev.diptyk.launcher.ui.BottomShelfView
 import dev.diptyk.launcher.ui.ConsoleGameFilter
 import dev.diptyk.launcher.ui.ConsoleSwitcherView
+import dev.diptyk.launcher.ui.GameJournal
 import dev.diptyk.launcher.ui.LibraryBrowser
 import dev.diptyk.launcher.ui.ShelfFilterMode
 import dev.diptyk.launcher.ui.LaptopAction
@@ -95,6 +102,10 @@ class MainActivity : AppCompatActivity() {
     private var primaryInteractionHost: InteractionSurfaceHost? = null
 
     private val playSessionStore by lazy { PlaySessionStore(this, clock = sessionClockFactory(this)) }
+    private val companionJournal by lazy { GameJournal(this) }
+    private val companionOptIn by lazy { CompanionOptIn(this) }
+    private val companionEnvironment by lazy { companionEnvironmentFactory(this) }
+    private val companionLauncher by lazy { CompanionLauncher(companionEnvironment) }
     private var uiScope: CoroutineScope? = null
     private var bottomPresentation: BottomPresentation? = null
     private var attachedDisplayId: Int? = null
@@ -203,6 +214,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back in the launcher: the game is gone, so the second-screen companion must go too.
+        closeCompanion()
         when (val finished = playSessionStore.finishActiveSession()) {
             is SessionFinishResult.Completed -> {
                 metadataStore.addPlaytime(finished.gameId, finished.estimatedDurationMs)
@@ -230,6 +243,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        // The companion deliberately survives: a full-screen emulator covers the launcher, and the
+        // note has to stay on the second panel while the game runs. onResume closes it on return.
         stopWifiDropServer()
         uiScope?.cancel()
         uiScope = null
@@ -404,6 +419,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             LaptopAction.SWAP_SCREENS -> {
+                // Swapping roles moves every surface; a companion from the old layout cannot follow.
+                closeCompanion()
                 val swapped = launcherSettings.toggleSwapScreens()
                 val msg = if (swapped) getString(R.string.swap_enabled) else getString(R.string.swap_disabled)
                 lastTransferMessage = msg
@@ -626,12 +643,16 @@ class MainActivity : AppCompatActivity() {
     private fun launchGame(game: GameEntry): Boolean {
         shelfInput.stop()
         activeShelfView?.onStopRendering()
+        // Companion first so the game stays the final foreground launch; its failure is contained.
+        showCompanion(game)
         var launched = false
         EmulatorLauncher.launch(this, game).onSuccess {
             val session = playSessionStore.startSession(game)
             metadataStore.recordLaunch(game.id, session.startedWallMs)
             launched = true
         }.onFailure { err ->
+            // The game never started: nothing may be left pending on the second panel.
+            closeCompanion()
             if (launcherState.uiState.value.activeZone == StudioZone.SHELF) {
                 activeShelfView?.onStartRendering()
             }
@@ -640,16 +661,49 @@ class MainActivity : AppCompatActivity() {
         return launched
     }
 
+    /**
+     * Request the optional journal before launching the game. A display error must never
+     * prevent the emulator from starting.
+     */
+    private fun showCompanion(game: GameEntry) {
+        runCatching {
+            companionLauncher.show(
+                CompanionRequest(
+                    title = game.title,
+                    systemId = game.systemId,
+                    optedIn = companionOptIn.isEnabled(game.id),
+                    noteText = { companionJournal.note(game.id) },
+                ),
+            )
+        }
+    }
+
+    /** Closes the second-screen companion; safe when none is showing. */
+    private fun closeCompanion() {
+        runCatching { companionLauncher.close() }
+    }
+
+    /** The panel was removed or moved away from its ID: re-check before keeping the note up. */
+    private fun verifyCompanionDisplay() {
+        runCatching {
+            val panel = displayManager.getDisplay(COMPANION_DISPLAY_ID)
+            if (panel == null || !panel.isValid) closeCompanion()
+        }
+    }
+
     internal fun attachSecondaryDisplayIfAvailable() {
         reconcileDisplaySurfaces()
     }
 
     internal fun handleDisplayChanged(displayId: Int) {
+        if (displayId == COMPANION_DISPLAY_ID) verifyCompanionDisplay()
         if (displayId == Display.DEFAULT_DISPLAY || !isActivityStarted || isReconcilingDisplays) return
         reconcileDisplaySurfaces()
     }
 
     internal fun handleDisplayRemoved(displayId: Int) {
+        // The panel hosting the companion is gone or moved: close before anything else.
+        if (displayId == COMPANION_DISPLAY_ID) closeCompanion()
         if (attachedDisplayId == displayId || bottomPresentation == null) {
             detachSecondaryDisplay()
         }
@@ -867,5 +921,7 @@ class MainActivity : AppCompatActivity() {
     }
     companion object {
         internal var sessionClockFactory: (Context) -> SessionClock = { SessionClock.system(it) }
+        internal var companionEnvironmentFactory: (MainActivity) -> CompanionEnvironment =
+            { AndroidCompanionEnvironment(it) }
     }
 }

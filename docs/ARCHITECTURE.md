@@ -38,6 +38,8 @@ The Gradle test task runs JUnit Jupiter and Vintage together to keep the existin
 ## Screen roles and removable storage
 DisplaySwapPlanner maps studio and interaction roles onto the two physical screens. MainActivity destroys mismatched surfaces before creating new ones. InteractionSurfaceHost owns the shelf, carousel and laptop together, including their renderer lifetimes. The saved screen preference drives the assignment at startup.
 
+The optional game journal uses a private, non-focusable activity on display 4. The launcher requests it before starting a single-screen game. The activity can outlive the launcher presentation during play. A per-launch identifier ties the surface to its in-memory note. Returning to the launcher, losing the display or failing to launch the game ends ownership. DS and 3DS keep both panels.
+
 StorageRoots keeps an ordered list of paths. Scans deduplicate canonical paths and ignore symlinks below configured roots. A serialized scan and short debounce coalesce bursts of import notifications. Removable roots are for reading. Wi-Fi Drop still writes to internal storage.
 
 ## Shelf window

@@ -4,11 +4,15 @@ import android.app.AlertDialog
 import android.app.Activity
 import android.content.Context
 import android.view.KeyEvent
+import android.widget.CheckBox
 import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
+import dev.diptyk.launcher.companion.CompanionOptIn
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -163,6 +167,79 @@ class GameJournalDialogTest {
         dialog.dismiss()
         val empty = GameJournalDialog(context, "gc:Inconnu.iso", "Inconnu", journal)
         assertEquals("Aucune partie enregistrée", empty.statsSummary())
+    }
+
+    @Test
+    fun companionOptInIsOfferedOffByDefault() {
+        val dialog = dialog()
+        dialog.show()
+        val toggle = latest().findViewById<CheckBox>(android.R.id.checkbox)
+        assertNotNull(toggle)
+        assertFalse(toggle.isChecked)
+        assertEquals("Show this note on the second screen", toggle.text.toString())
+        dialog.dismiss()
+    }
+
+    @Test
+    fun companionOptInIsOnlyPersistedOnSave() {
+        val optIn = CompanionOptIn(context)
+        val dialog = dialog()
+        dialog.show()
+        latest().findViewById<CheckBox>(android.R.id.checkbox).isChecked = true
+        latest().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        idle()
+        assertFalse("cancel must not persist the opt-in", optIn.isEnabled(id))
+
+        dialog.show()
+        dialog.setNoteText("note visible sur le second écran")
+        latest().findViewById<CheckBox>(android.R.id.checkbox).isChecked = true
+        latest().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        idle()
+        assertTrue(optIn.isEnabled(id))
+        assertFalse("the opt-in is per game", optIn.isEnabled("gc:Autre.iso"))
+
+        // Reopening shows the stored choice; Back discards a later change.
+        dialog.show()
+        assertTrue(latest().findViewById<CheckBox>(android.R.id.checkbox).isChecked)
+        latest().findViewById<CheckBox>(android.R.id.checkbox).isChecked = false
+        latest().dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_B))
+        idle()
+        assertTrue(optIn.isEnabled(id))
+    }
+
+    @Test
+    fun dualScreenGamesGetNoCompanionOptIn() {
+        journal.save("nds:Metroid Prime Hunters", "note")
+        val dialog = GameJournalDialog(context, "nds:Metroid Prime Hunters", "Metroid Prime Hunters", journal)
+        dialog.show()
+        assertNull(latest().findViewById<CheckBox>(android.R.id.checkbox))
+        latest().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        idle()
+        assertFalse(CompanionOptIn(context).isEnabled("nds:Metroid Prime Hunters"))
+    }
+
+    @Test
+    fun anEmptyNoteClearsTheCompanionOptIn() {
+        CompanionOptIn(context).setEnabled(id, true)
+        journal.save(id, "à effacer")
+        val dialog = dialog()
+        dialog.show()
+        dialog.setNoteText("   ")
+        latest().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        idle()
+        assertFalse("a blank note has nothing to show", CompanionOptIn(context).isEnabled(id))
+    }
+
+    @Test
+    @Config(sdk = [33], qualifiers = "fr-rFR")
+    fun companionOptInIsBilingual() {
+        val dialog = dialog()
+        dialog.show()
+        assertEquals(
+            "Afficher cette note sur le second écran",
+            latest().findViewById<CheckBox>(android.R.id.checkbox).text.toString(),
+        )
+        dialog.dismiss()
     }
 
     @Test
