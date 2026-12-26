@@ -121,6 +121,14 @@
     <string name="backup_error">Backup or restore failed. Check the file and available storage.</string>
     <string name="backup_done">Settings restored</string>
     <string name="backup_created">Backup created</string>
+    <plurals name="backup_created_skipped">
+        <item quantity="one">Backup created · %1$d device-specific game skipped</item>
+        <item quantity="other">Backup created · %1$d device-specific games skipped</item>
+    </plurals>
+    <plurals name="backup_done_skipped">
+        <item quantity="one">Settings restored · %1$d device-specific game skipped</item>
+        <item quantity="other">Settings restored · %1$d device-specific games skipped</item>
+    </plurals>
     <string name="apps_count">Apps · %1$d</string>
     <string name="games_only">Games only</string>
     <string name="all_apps">All apps</string>

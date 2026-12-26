@@ -123,6 +123,16 @@
     <string name="backup_error">Échec de la sauvegarde ou de la restauration. Vérifie le fichier et l’espace disponible.</string>
     <string name="backup_done">Réglages restaurés</string>
     <string name="backup_created">Sauvegarde créée</string>
+    <plurals name="backup_created_skipped">
+        <item quantity="one">Sauvegarde créée · %1$d jeu propre à cet appareil ignoré</item>
+        <item quantity="many">Sauvegarde créée · %1$d jeux propres à cet appareil ignorés</item>
+        <item quantity="other">Sauvegarde créée · %1$d jeux propres à cet appareil ignorés</item>
+    </plurals>
+    <plurals name="backup_done_skipped">
+        <item quantity="one">Réglages restaurés · %1$d jeu propre à cet appareil ignoré</item>
+        <item quantity="many">Réglages restaurés · %1$d jeux propres à cet appareil ignorés</item>
+        <item quantity="other">Réglages restaurés · %1$d jeux propres à cet appareil ignorés</item>
+    </plurals>
     <string name="apps_count">Applications · %1$d</string>
     <string name="games_only">Jeux uniquement</string>
     <string name="all_apps">Toutes les applications</string>

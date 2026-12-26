@@ -28,11 +28,24 @@ class SettingsBackupException(
 
 /**
  * Result returned after a validated settings backup has been restored.
+ *
+ * [skippedDeviceGames] counts the distinct device-local game ids the document referenced but the
+ * restore did not import; it never names paths.
  */
 data class ImportSummary(
     val schemaVersion: Int,
     val restoredStores: Int,
     val restoredEntries: Int,
+    val skippedDeviceGames: Int = 0,
+)
+
+/**
+ * An exported settings document together with [skippedDeviceGames], the number of distinct
+ * device-local game ids that were excluded from it; it never names paths.
+ */
+data class ExportSummary(
+    val json: String,
+    val skippedDeviceGames: Int,
 )
 
 /**
@@ -55,6 +68,18 @@ data class ImportSummary(
  * `<canonical folder>:<id>` with a non-blank relative id; the scanner's `system:@/absolute/path` collision ids are
  * device-local. Portable choices are reconciled on restore (an explicit empty section clears them), while a
  * device-local choice is never exported, never accepted on import and never removed by a restore that omits it.
+ *
+ * The same collision id shape is device-local in every participating store, wherever it appears: embedded
+ * in a key (`last_played:`, `playtime_ms:`, `status:`, `game:` overrides, `<gameId>:<field>` metadata),
+ * as a scalar value (per-console shelf selection, edition choices) or as a set member (favorites,
+ * collections). Export excludes such entries and reports how many distinct ids were skipped in
+ * [ExportSummary]; import validates the document fully first, restores every portable reference,
+ * skips the device-local ones and reports the count in [ImportSummary.skippedDeviceGames]. Local-only
+ * data is never erased by a restore: skipped scalars keep the existing local value, omitted keys
+ * that reference a collision id survive reconciliation, and device-local set members survive every
+ * restore — exported documents, portable-only documents and explicit empty sets included — while
+ * stale portable members reconcile away and an entirely device-specific legacy set is skipped
+ * untouched. A choice is never matched by title.
  * Tradeoffs: a restored choice is not resolved against the library, so it may name a ROM that is currently
  * absent, and export filters local entries whose key or value no longer matches the shape rather than emitting a
  * document the importer would reject.
@@ -73,14 +98,57 @@ class SettingsBackup internal constructor(
 ) {
     constructor(context: Context) : this(context, System::currentTimeMillis)
 
-    fun exportJson(): String {
+    fun exportJson(): String = exportWithSummary().json
+
+    /**
+     * Exports the portable document and reports how many distinct device-local game ids
+     * (`<system>:@/absolute/path[#n]`) were excluded, counted once per operation across every
+     * participating store, keys, scalar values, sets and edition choices included.
+     */
+    fun exportWithSummary(): ExportSummary {
+        val skippedIds = linkedSetOf<String>()
         val preferencesJson = JSONObject()
         for ((storeName, spec) in ALLOWLIST) {
             val prefs = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
             val storeJson = JSONObject()
             for ((key, rawValue) in prefs.all.entries.sortedBy { it.key }) {
                 val kind = spec.kindForKey(key) ?: continue
-                val serialized = serializeLocalValue(kind, key, rawValue) ?: continue
+
+                // A collision id embedded in the key makes the whole entry device-local.
+                val idInKey = deviceIdInKey(storeName, key)
+                if (idInKey != null) {
+                    skippedIds += idInKey
+                    continue
+                }
+                val serialized = when (kind) {
+                    ValueKind.GAME_ID_SET -> {
+                        val members = rawValue as? Set<*>
+                        if (members == null) {
+                            null
+                        } else {
+                            val (portableMembers, deviceMembers) = partitionMembers(members)
+                            skippedIds += deviceMembers
+                            // A collection left without portable members asserts nothing portable;
+                            // omit it rather than exporting an emptiness that would erase
+                            // local-only members on restore.
+                            if (portableMembers.isEmpty() && deviceMembers.isNotEmpty()) {
+                                null
+                            } else {
+                                JSONArray().apply { portableMembers.sorted().forEach(::put) }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        val deviceId = deviceIdInScalar(kind, rawValue as? String)
+                        if (deviceId != null) {
+                            skippedIds += deviceId
+                            null
+                        } else {
+                            serializeLocalValue(kind, key, rawValue)
+                        }
+                    }
+                } ?: continue
                 storeJson.put(key, serialized)
             }
             if (storeName !in OPTIONAL_STORES || storeJson.length() != 0) {
@@ -88,44 +156,111 @@ class SettingsBackup internal constructor(
             }
         }
 
-        return JSONObject()
+        val json = JSONObject()
             .put(KEY_FORMAT, FORMAT_ID)
             .put(KEY_SCHEMA_VERSION, SCHEMA_VERSION)
             .put(KEY_EXPORTED_AT, Instant.ofEpochMilli(clock()).toString())
             .put(KEY_PREFERENCES, preferencesJson)
             .toString()
             .also { parseAndValidate(it) }
+        return ExportSummary(json, skippedIds.size)
     }
 
     fun importJson(json: String): ImportSummary {
         val plan = parseAndValidate(json)
-
+        val skippedIds = linkedSetOf<String>()
         var restoredEntries = 0
         for ((storeName, entries) in plan.stores) {
             val spec = ALLOWLIST.getValue(storeName)
             val prefs = context.getSharedPreferences(storeName, Context.MODE_PRIVATE)
-            val editor = prefs.edit()
 
             // One snapshot for the whole store: getAll() copies the map, so re-reading per key is quadratic.
-            // Remove stale allowlisted keys while preserving non-allowlisted and device-local keys.
-            for ((existingKey, existingValue) in prefs.all) {
-                if (spec.kindForKey(existingKey) != null &&
-                    existingKey !in entries &&
-                    !spec.preservesLocalValue(existingKey, existingValue)
+            val local = prefs.all
+            val editor = prefs.edit()
+
+            // Remove stale allowlisted keys while preserving non-allowlisted and device-local data:
+            // omitted sets keep their device-local members while stale portable members reconcile
+            // away, and anything a collision id makes unexportable survives untouched.
+            for ((existingKey, existingValue) in local) {
+                val kind = spec.kindForKey(existingKey)
+                if (kind == null ||
+                    existingKey in entries ||
+                    spec.preservesLocalValue(existingKey, existingValue) ||
+                    deviceIdInKey(storeName, existingKey) != null
                 ) {
-                    editor.remove(existingKey)
+                    continue
                 }
+                if (kind == ValueKind.GAME_ID &&
+                    existingValue is String &&
+                    isDeviceLocalGameId(existingValue)
+                ) {
+                    continue
+                }
+                if (kind == ValueKind.GAME_ID_SET && existingValue is Set<*>) {
+                    val deviceMembers = partitionMembers(existingValue).second
+                    if (deviceMembers.isNotEmpty()) {
+                        editor.putStringSet(existingKey, LinkedHashSet(deviceMembers))
+                        continue
+                    }
+                }
+                editor.remove(existingKey)
             }
 
             for ((key, value) in entries) {
-                when (value) {
-                    is PrefValue.Year -> editor.putInt(key, value.value)
-                    is PrefValue.Bool -> editor.putBoolean(key, value.value)
-                    is PrefValue.Str -> editor.putString(key, value.value)
-                    is PrefValue.NumLong -> editor.putLong(key, value.value)
-                    is PrefValue.StrSet -> editor.putStringSet(key, LinkedHashSet(value.value))
+                // An entry whose key embeds a collision id is device-local and never imported; the
+                // local entry of the same key (if any) survives because the key counts as present.
+                val idInKey = deviceIdInKey(storeName, key)
+                if (idInKey != null) {
+                    skippedIds += idInKey
+                    continue
                 }
-                restoredEntries++
+                when (value) {
+                    is PrefValue.Year -> {
+                        editor.putInt(key, value.value)
+                        restoredEntries++
+                    }
+
+                    is PrefValue.Bool -> {
+                        editor.putBoolean(key, value.value)
+                        restoredEntries++
+                    }
+
+                    is PrefValue.Str -> {
+                        val deviceId = deviceIdInScalar(spec.kindForKey(key), value.value)
+                        if (deviceId != null) {
+                            skippedIds += deviceId
+                        } else {
+                            editor.putString(key, value.value)
+                            restoredEntries++
+                        }
+                    }
+
+                    is PrefValue.NumLong -> {
+                        editor.putLong(key, value.value)
+                        restoredEntries++
+                    }
+
+                    is PrefValue.StrSet -> {
+                        val (portableMembers, deviceMembers) = partitionMembers(value.value)
+                        skippedIds += deviceMembers
+                        if (value.value.isNotEmpty() && deviceMembers.size == value.value.size) {
+                            // A legacy collection that is entirely device-specific carries nothing
+                            // portable; skip it and leave the local set untouched.
+                        } else {
+                            // Device-local members are invisible to the document and survive every
+                            // restore, portable members included in the document reconcile normally.
+                            val localDeviceMembers = (local[key] as? Set<*>)
+                                ?.filterIsInstance<String>()
+                                ?.filter(::isDeviceLocalGameId)
+                                .orEmpty()
+                            editor.putStringSet(
+                                key,
+                                LinkedHashSet(portableMembers + localDeviceMembers),
+                            )
+                            restoredEntries++
+                        }
+                    }
+                }
             }
             if (!editor.commit()) {
                 throw SettingsBackupException("Failed to write preferences for store '$storeName'")
@@ -136,6 +271,7 @@ class SettingsBackup internal constructor(
             schemaVersion = plan.schemaVersion,
             restoredStores = plan.stores.size,
             restoredEntries = restoredEntries,
+            skippedDeviceGames = skippedIds.size,
         )
     }
 
@@ -418,6 +554,7 @@ class SettingsBackup internal constructor(
         private const val PREFIX_PLAYTIME_MS = "playtime_ms:"
         private const val PREFIX_STATUS = "status:"
         private const val PREFIX_COLLECTION = "collection:"
+        private const val PREFIX_OVERRIDE_GAME = "game:"
         private const val EDITION_KEY_PREFIX = EditionPreferenceStore.KEY_PREFIX
 
         /** Scanner collision ids are `system:@/absolute/path`: device-local, never portable. */
@@ -530,6 +667,57 @@ class SettingsBackup internal constructor(
             return id.startsWith(prefix) && id.removePrefix(prefix).startsWith(DEVICE_PATH_ID_MARKER)
         }
 
+        private fun isDeviceLocalGameId(id: String): Boolean = PortableGameIds.isDeviceLocalId(id)
+
+        /**
+         * Single-pass split of set members into portable ids (valid, non-device, in set order) and
+         * device-local collision ids, shared by export and import so neither pass re-scans or
+         * rebuilds intermediate sets per member. Non-string members are dropped, as before.
+         */
+        private fun partitionMembers(members: Collection<*>): Pair<List<String>, List<String>> {
+            val portable = ArrayList<String>()
+            val device = ArrayList<String>()
+            for (member in members) {
+                val id = member as? String ?: continue
+                if (isDeviceLocalGameId(id)) {
+                    device.add(id)
+                } else if (isValidGameId(id)) {
+                    portable.add(id)
+                }
+            }
+            return portable to device
+        }
+
+        /**
+         * Reports the game id carried by an allowlisted scalar value when that id is a scanner
+         * collision id (`<system>:@/absolute/path[#n]`); such a value is excluded from export and
+         * skipped on import instead of overwriting or clearing the local choice.
+         */
+        private fun deviceIdInScalar(kind: ValueKind?, value: String?): String? = when (kind) {
+            ValueKind.GAME_ID, ValueKind.EDITION_GAME_ID -> value?.takeIf(::isDeviceLocalGameId)
+            else -> null
+        }
+
+        /**
+         * Extracts the game id embedded in an allowlisted key and reports it when that id is a
+         * scanner collision id, so the whole entry can be excluded from export and preserved on
+         * import. Only stores whose keys embed a game id participate; the metadata store keeps its
+         * `<gameId>:<field>` shape, so it is resolved before the plain prefix stores.
+         */
+        private fun deviceIdInKey(storeName: String, key: String): String? {
+            val candidate = when (storeName) {
+                GameMetadataStore.DEFAULT_PREFS_NAME -> key.substringBeforeLast(':', "")
+                else -> when {
+                    key.startsWith(PREFIX_LAST_PLAYED) -> key.removePrefix(PREFIX_LAST_PLAYED)
+                    key.startsWith(PREFIX_PLAYTIME_MS) -> key.removePrefix(PREFIX_PLAYTIME_MS)
+                    key.startsWith(PREFIX_STATUS) -> key.removePrefix(PREFIX_STATUS)
+                    key.startsWith(PREFIX_OVERRIDE_GAME) -> key.removePrefix(PREFIX_OVERRIDE_GAME)
+                    else -> null
+                }
+            } ?: return null
+            return candidate.takeIf(::isDeviceLocalGameId)
+        }
+
         private val OPTIONAL_STORES = setOf(
             LaunchOverrideStore.DEFAULT_PREFS_NAME, ShelfStateStore.DEFAULT_PREFS_NAME,
             GameMetadataStore.DEFAULT_PREFS_NAME, "launcher_language",
@@ -603,5 +791,24 @@ class SettingsBackup internal constructor(
                     isDeviceLocalEditionPreference(key, existingValue)
             },
         )
+    }
+}
+
+/**
+ * Recognizes the only device-local game id shape: the scanner's collision ids
+ * `<system>:@/absolute/path`, optionally suffixed with `#<n>` when several ROM files collide (see
+ * `LibraryIndex.reserveId`). The folder must be the canonical name of a registered system. Ids such
+ * as `gc:@Home (USA)` or nested relative ids like `gc:backup/Disc 1` are portable.
+ */
+internal object PortableGameIds {
+    private const val DEVICE_PATH_MARKER = "@/"
+
+    fun isDeviceLocalId(id: String): Boolean {
+        val separator = id.indexOf(':')
+        if (separator <= 0) return false
+        val folder = id.substring(0, separator)
+        val system = SystemRegistry.byFolderName(folder) ?: return false
+        if (system.id.folderName != folder) return false
+        return id.substring(separator + 1).startsWith(DEVICE_PATH_MARKER)
     }
 }
