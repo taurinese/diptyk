@@ -11,19 +11,24 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.diptyk.launcher.companion.CompanionOptIn
+import dev.diptyk.launcher.companion.CompanionPolicy
 import dev.diptyk.launcher.state.LibraryMetadataStore
 import java.text.DateFormat
 import java.util.Date
 
 /**
- * Private per-game journal dialog: last launch, estimated playtime and a bounded multiline note.
+ * Private per-game journal dialog: last launch, estimated playtime, a bounded multiline note and the
+ * explicit per-game opt-in to show that note on the second screen during the game.
  *
- * Save persists the note, Cancel and Back discard the edits, and saving an empty note removes it.
- * [stats] defaults to the values the library already records for [gameId].
+ * Save persists the note and the opt-in, Cancel and Back discard both, and saving an empty note
+ * removes it (and the opt-in, since there is nothing to show). The opt-in is hidden for dual-screen
+ * systems, which already use both panels. [stats] defaults to the values the library records.
  */
 class GameJournalDialog(
     private val context: Context,
@@ -31,6 +36,8 @@ class GameJournalDialog(
     val gameTitle: String,
     private val journal: GameJournal = GameJournal(context),
     val stats: GameJournalStats = GameJournalStats.from(LibraryMetadataStore(context), gameId),
+    private val companionOptIn: CompanionOptIn = CompanionOptIn(context),
+    val companionSupported: Boolean = CompanionPolicy.supportsGame(gameId),
 ) {
     private val french = context.resources.configuration.locales[0].language == "fr"
 
@@ -62,6 +69,16 @@ class GameJournalDialog(
         setHintTextColor(0xFF6F7F92.toInt())
         setBackgroundColor(0x1FFFFFFF)
         setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
+    /** Off by default: the user asks explicitly, per game, for the note on the second panel. */
+    private val companionToggle = CheckBox(context).apply {
+        id = android.R.id.checkbox
+        text = tr("Afficher cette note sur le second écran", "Show this note on the second screen")
+        setTextColor(0xFFE4EAF2.toInt())
+        textSize = 14f
+        setPadding(dp(2), dp(8), dp(2), dp(2))
+        isChecked = companionOptIn.isEnabled(gameId)
     }
 
     private var dialog: AlertDialog? = null
@@ -96,9 +113,12 @@ class GameJournalDialog(
         }
     }
 
-    /** Persists the current note and closes the dialog. */
+    /** Persists the current note and opt-in, then closes the dialog. */
     private fun save() {
         journal.save(gameId, noteInput.text.toString())
+        if (companionSupported) {
+            companionOptIn.setEnabled(gameId, companionToggle.isChecked && journal.hasNote(gameId))
+        }
         dismiss()
     }
 
@@ -121,6 +141,9 @@ class GameJournalDialog(
         // previous dialog's hierarchy first, otherwise the last one keeps them parented.
         (statsView.parent as? ViewGroup)?.removeView(statsView)
         (noteInput.parent as? ViewGroup)?.removeView(noteInput)
+        (companionToggle.parent as? ViewGroup)?.removeView(companionToggle)
+        // A draft toggle never survives a cancel: show the stored choice again.
+        companionToggle.isChecked = companionOptIn.isEnabled(gameId)
         content.addView(statsView)
         content.addView(
             noteInput,
@@ -129,6 +152,15 @@ class GameJournalDialog(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
+        if (companionSupported) {
+            content.addView(
+                companionToggle,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
         val scroll = ScrollView(context).apply {
             addView(
                 content,

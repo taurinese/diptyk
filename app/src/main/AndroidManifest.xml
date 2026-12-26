@@ -51,6 +51,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Private in-game journal on the built-in second panel: own task, not exported,
+             never in recents, no overlay permission, dark theme with no title bar. -->
+        <activity
+            android:name=".companion.GameCompanionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="standard"
+            android:taskAffinity="dev.diptyk.launcher.companion"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <provider
             android:name=".launch.RomProvider"
             android:authorities="${applicationId}.romprovider"
