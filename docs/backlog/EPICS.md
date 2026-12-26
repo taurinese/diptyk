@@ -15,7 +15,7 @@
 | **E15 — Studio and artwork** | `v0.8.0` | 6/6 | Done |
 | **E16 — Polish and accessibility** | `v0.9.0` | 4/4 | Done |
 | **E17 — Distribution readiness** | `v1.0.0` | 2/2 | Done |
-| **E18 — In-game companion** | `v1.1.0` | 2/6 | Todo |
+| **E18 — In-game companion** | `v1.1.0` | 3/7 | Todo |
 | **E2 — Single-Row 3D Shelf & Library** | `v0.1.0` | 3/3 | Done |
 | **E3 — Console Switcher & Studio Variants** | `v0.1.0` | 2/2 | Done |
 | **E4 — Laptop Zone (Wi-Fi Drop & Tools)** | `v0.1.0` | 2/2 | Done |
@@ -127,6 +127,7 @@
 | [E18-04 — Pan and zoom a local map while playing](./tickets/E18-04-interactive-map.md) | `P1` | `M` | **Todo** | E18-03 | #135 |
 | [E18-05 — Open the journal for installed Android games](./tickets/E18-05-android-journal.md) | `P1` | `M` | **Todo** | E18-02 | #136 |
 | [E18-06 — Explore local play statistics in the library](./tickets/E18-06-library-statistics.md) | `P1` | `M` | **Todo** | E18-01 | #137 |
+| [E18-07 — Protect existing settings exports and explain migration limits](./tickets/E18-07-safe-export.md) | `P0` | `M` | **Done** | E18-01 | #139 |
 
 ## E2 — Single-Row 3D Shelf & Library
 

@@ -7,10 +7,11 @@ The owner approves the Thor results, migration rehearsal, signing identity, vers
 The application ID remains `dev.diptyk.launcher`. With a different certificate an in-place update cannot succeed. Stop on `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Keep the old installation and its data.
 
 1. Choose a working alternative Android home app. Keep access to system settings.
-2. In the laptop, export the settings document outside app storage. Make a separate copy. A build predating export needs a compatible update signed by its original key before migration. Stop if that key is unavailable.
-3. Rehearse restore on a separate test installation. Check preferences, favorites, collections, playtime, progress, emulator mappings and game details. The manifest uses `allowBackup="false"`. Never assume Android will restore this data.
-4. Save external games, BIOS, emulator saves, screenshots and custom covers separately. Keep the structure of `/sdcard/ROMs` and removable volumes. File permissions, temporary sessions, artwork paths and caches do not migrate in the document.
-5. The owner decides when to switch installations after verifying the backup. No automation uninstalls an app or clears data. Regrant storage, configure roots, rescan, restore, check game IDs and reopen a game before changing the home app.
+2. In the laptop, export to a new file outside app storage. The suggested name includes a timestamp. Provider writes are not atomic. The app refuses a file it cannot verify as empty. Keep the previous backup and an independent copy until you have tested the new one. If the old build predates export, update it using its original signing key first. Stop if that key is unavailable.
+3. Before switching, copy important journal notes outside the app and record which artwork belongs to each game. Preserve games, BIOS, emulator saves, screenshots, custom covers, guides and maps separately. Keep the structure of `/sdcard/ROMs` and removable volumes. The export excludes notes, local media paths, companion preferences, file permissions, active sessions, caches and emulator state.
+4. Rehearse restore on a separate test installation. Regrant storage permissions, configure roots, rescan, restore and check game IDs, preferences, favorites, collections, playtime, progress, emulator mappings and game details. The manifest uses `allowBackup="false"`. Never assume Android will restore this data.
+5. After the rescan, reassign custom images as needed. A cover with the same base filename as the ROM in the same folder is detected automatically. On a fresh installation the launcher uses restored last-played timestamps to find the most recent available game. Reopen a game before changing the home app.
+6. The owner decides when to switch installations after verifying the backup. No automation uninstalls an app or clears data.
 
 ## Signing and verification
 

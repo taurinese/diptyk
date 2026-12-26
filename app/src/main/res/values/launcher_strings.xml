@@ -119,6 +119,8 @@
     <string name="backup_save">Export</string>
     <string name="backup_local">Local backup</string>
     <string name="backup_error">Backup or restore failed. Check the file and available storage.</string>
+    <string name="backup_destination_refused">Backup not created: the selected file already has content or cannot be checked. Choose a new file name and try again.</string>
+    <string name="backup_migration_reminder">This export excludes notes and links to screenshots and covers. Copy your notes before switching installations. Reassign images after migration.</string>
     <string name="backup_done">Settings restored</string>
     <string name="backup_created">Backup created</string>
     <plurals name="backup_created_skipped">

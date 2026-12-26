@@ -124,4 +124,47 @@ class BackupNotificationTest {
         assertEquals(expected, BackupDocuments.notificationMessage(context(), restore = false, skippedDeviceGames = null))
         assertEquals(expected, BackupDocuments.notificationMessage(context(), restore = true, skippedDeviceGames = null))
     }
+
+    // --- E18-07: refuse an unsafe destination and warn before the file is created ---
+
+    @Test
+    @Config(qualifiers = "en")
+    fun `destination refusal tells the user to pick a new file in English`() {
+        assertEquals(
+            "Backup not created: the selected file already has content or cannot be checked. " +
+                "Choose a new file name and try again.",
+            BackupDocuments.destinationRefusedMessage(context()),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "fr")
+    fun `destination refusal tells the user to pick a new file in French`() {
+        assertEquals(
+            "Sauvegarde non créée : le fichier choisi contient déjà des données ou ne peut pas " +
+                "être vérifié. Choisis un nouveau nom de fichier et réessaie.",
+            BackupDocuments.destinationRefusedMessage(context()),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun `export reminder names the local notes and artwork in English`() {
+        assertEquals(
+            "This export excludes notes and links to screenshots and covers. Copy your " +
+                "notes before switching installations. Reassign images after migration.",
+            BackupDocuments.reminderMessage(context()),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "fr")
+    fun `export reminder names the local notes and artwork in French`() {
+        assertEquals(
+            "Cet export exclut tes notes et les liens vers tes captures et jaquettes. " +
+                "Copie tes notes avant de changer d’installation. Réassocie les images " +
+                "après la migration.",
+            BackupDocuments.reminderMessage(context()),
+        )
+    }
 }
