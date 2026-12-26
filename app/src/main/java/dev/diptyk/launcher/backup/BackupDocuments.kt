@@ -11,6 +11,8 @@ import dev.diptyk.launcher.ui.ShelfFilterMode
 import kotlinx.coroutines.*
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.nio.charset.CharacterCodingException
 
 /** Register before onStart so Android can redeliver the picker result after recreation. */
 class BackupDocuments(private val activity: AppCompatActivity) {
@@ -96,12 +98,15 @@ class BackupDocuments(private val activity: AppCompatActivity) {
  * Writes a freshly exported settings document to the destination opened by [openOutput] and
  * returns the number of distinct device-local game ids excluded from it. The document is
  * serialized and validated before the destination is opened: the document picker opens
- * `"wt"` streams, which truncate on open, so a failed export must never reach it. Open, write
+ * `"wt"` streams, which truncate on open, so a failed export must never reach it. The document is
+ * then encoded through a small stream buffer instead of a second full-size byte copy. Open, write
  * and close failures propagate unmasked to the failure notification path.
  */
 internal fun exportBackupDocument(context: Context, openOutput: () -> OutputStream): Int {
     val summary = SettingsBackup(context).exportWithSummary()
-    openOutput().use { output -> output.write(summary.json.toByteArray()) }
+    openOutput().use { output ->
+        OutputStreamWriter(output, Charsets.UTF_8).apply { write(summary.json) }.flush()
+    }
     return summary.skippedDeviceGames
 }
 
@@ -112,16 +117,39 @@ internal fun exportBackupDocument(context: Context, openOutput: () -> OutputStre
 internal fun restoreBackupDocument(context: Context, input: InputStream): Int =
     SettingsBackup(context).importJson(readBackupDocument(input)).skippedDeviceGames
 
-/** Size-capped document read, moved from the restore callback so tests share the real path. */
+/**
+ * Read of the size-capped document, moved from the restore callback so tests share the real path.
+ *
+ * The buffer grows with the payload instead of allocating the whole cap up front, and the read
+ * stops one byte past [SettingsBackup.MAX_BACKUP_BYTES] so an oversized document is reported
+ * without pulling the rest of it into memory. Decoding is strict: invalid UTF-8 fails the restore
+ * instead of being replaced.
+ */
 private fun readBackupDocument(input: InputStream): String {
-    val buffer = ByteArray(SettingsBackup.MAX_BACKUP_BYTES + 1)
+    val limit = SettingsBackup.MAX_BACKUP_BYTES + 1
+    var buffer = ByteArray(minOf(READ_CHUNK_BYTES, limit))
     var used = 0
-    while (used < buffer.size) {
+    while (true) {
+        if (used == buffer.size) {
+            if (buffer.size == limit) break
+            buffer = buffer.copyOf(minOf(limit, buffer.size * 2))
+        }
         val count = input.read(buffer, used, buffer.size - used)
         if (count < 0) break
         check(count > 0)
         used += count
     }
-    check(used < buffer.size)
-    return buffer.decodeToString(0, used, throwOnInvalidSequence = true)
+    if (used > SettingsBackup.MAX_BACKUP_BYTES) {
+        throw SettingsBackupException(
+            "Backup exceeds maximum allowed size of ${SettingsBackup.MAX_BACKUP_BYTES} bytes",
+        )
+    }
+    return try {
+        buffer.decodeToString(0, used, throwOnInvalidSequence = true)
+    } catch (error: CharacterCodingException) {
+        throw SettingsBackupException("Backup is not valid UTF-8", error)
+    }
 }
+
+/** Smallest read buffer; it doubles with the document and never starts at the size cap. */
+private const val READ_CHUNK_BYTES = 8 * 1024

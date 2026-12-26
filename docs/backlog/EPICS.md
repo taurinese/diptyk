@@ -11,7 +11,7 @@
 | **E11 — Reliable library and transfers** | `v0.4.0` | 10/10 | Done |
 | **E12 — Scalable shelf and index** | `v0.5.0` | 2/2 | Done |
 | **E13 — Library navigation** | `v0.6.0` | 5/5 | Done |
-| **E14 — Daily use** | `v0.7.0` | 12/12 | Done |
+| **E14 — Daily use** | `v0.7.0` | 13/13 | Done |
 | **E15 — Studio and artwork** | `v0.8.0` | 6/6 | Done |
 | **E16 — Polish and accessibility** | `v0.9.0` | 4/4 | Done |
 | **E17 — Distribution readiness** | `v1.0.0` | 2/2 | Done |
@@ -87,6 +87,7 @@
 | [E14-10 — Reject ambiguous and deeply nested backup documents before restore](./tickets/E14-10-backup-validation.md) | `P0` | `M` | **Done** | — | ##91 |
 | [E14-11 — Preserve regional edition choices in portable backups](./tickets/E14-11-edition-backup.md) | `P0` | `M` | **Done** | E14-10, E13-05 | ##108 |
 | [E14-12 — Keep device-specific duplicate paths out of portable backups](./tickets/E14-12-portable-ids.md) | `P0` | `M` | **Done** | E14-11 | ##111 |
+| [E14-13 — Round-trip large 10,000-game backups with bounded resource use](./tickets/E14-13-large-backups.md) | `P0` | `M` | **Done** | E14-12 | ##117 |
 
 ## E15 — Studio and artwork
 
